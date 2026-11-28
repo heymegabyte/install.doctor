@@ -143,6 +143,8 @@ if [ "$OS" = "macos" ]; then
     <string>$MODEL_DIR</string>
     <key>OLLAMA_NUM_PARALLEL</key>
     <string>2</string>
+    <key>OLLAMA_CONTEXT_LENGTH</key>
+    <string>2048</string>
     <key>OLLAMA_MAX_LOADED_MODELS</key>
     <string>1</string>
     <key>OLLAMA_MAX_QUEUE</key>

@@ -111,3 +111,15 @@ potential cold-load latency issue. Verify an explicit native default
 and enforce route-specific context limits before treating the Mac's
 OpenAI-compatible path as production-ready. No model or launchd
 configuration changed during this canary.
+
+The managed Mac recipe now sets `OLLAMA_CONTEXT_LENGTH=2048` in its
+local-only launchd job. The live update drained the proxy, waited
+for its native HTTP connection to close, and unloaded the exact
+synthetic model from the earlier canary before restarting Ollama.
+An authenticated OpenAI-compatible request through the Tunnel
+returned the expected reply in 6,429 ms from an empty model
+inventory. Native Ollama reported 2,048 context and all
+4,643,283,270 bytes resident on the GPU. This verifies the default
+for the OpenAI-compatible path. The separate native request limit
+and hosted gateway acceptance are outside this test. Roll back with
+`~/.local/state/install-doctor/ollama.pre-context.plist` under drain.
