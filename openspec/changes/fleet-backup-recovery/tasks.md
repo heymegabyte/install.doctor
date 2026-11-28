@@ -377,3 +377,17 @@ manual review. Cross-pool numeric comparisons are excluded.
   and accepted the same standard-block stream. The receiver's
   encrypted, unmounted snapshot had the matching GUID. No production
   pool feature or scheduled send was changed.
+
+### Scope controller SSH fallback credentials
+
+- [x] Add a controller SSH proxy that resolves only the enrolled target's
+  exact service-token pair, drops inherited service-token variables, and
+  retains the known LAN and Cloudflare routes. Synthetic macOS tests
+  verified complete and incomplete credentials for all four mapped hosts
+  and rejected an unenrolled name before resolving any credential.
+- [x] Deploy the scoped helper to the Omen controller entry point. On
+  November 28 strict-key LAN and forced Cloudflare SSH both passed.
+  The Cloudflare route reported a loopback peer at Omen. The prior file
+  is retained at `~/.ssh/omen-ssh-proxy.sh.pre-omen-scope` for targeted
+  rollback. The Coolify and Zen controller entries still need their
+  own route canaries and adoption.
