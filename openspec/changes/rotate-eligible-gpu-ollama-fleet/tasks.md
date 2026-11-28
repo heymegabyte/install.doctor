@@ -157,3 +157,13 @@ over the authenticated Tunnel after reopening. The deadline cases
 were exercised against an isolated native fixture. The retained
 rollback is `~/.local/state/install-doctor/ollama-admission-proxy.pre-deadline`.
 Other hosts and hosted LiteLLM remain separate rollout targets.
+
+The Linux recipe supplies a 4,096-token native default in a separate
+systemd drop-in when it is absent. It preserves an existing regular
+context drop-in. This matches Legion's deployed setting. On Omen,
+the same drop-in was installed under a zero-in-flight drain, and
+systemd read back the effective setting after the native restart.
+An authenticated OpenAI-compatible Tunnel request then completed
+with a 4,096-token context and all 4,920,128,306 bytes of the pinned
+model reported in GPU memory. To revert the Omen change, drain first,
+remove the newly owned drop-in, reload systemd, and restart Ollama.

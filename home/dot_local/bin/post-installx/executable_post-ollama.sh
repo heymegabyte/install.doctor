@@ -180,6 +180,20 @@ else
   fi
 
   $SUDO install -d -m 0755 /etc/systemd/system/ollama.service.d
+  $SUDO bash -c '
+    set -euo pipefail
+    target=/etc/systemd/system/ollama.service.d/70-context-default.conf
+    temporary=$(mktemp "${target}.XXXXXX")
+    trap "rm -f -- \"$temporary\"" EXIT
+    cat >"$temporary"
+    chmod 0644 "$temporary"
+    if ! ln -- "$temporary" "$target" 2>/dev/null; then
+      test -f "$target"
+    fi
+  ' <<'CONTEXT_DEFAULT'
+[Service]
+Environment=OLLAMA_CONTEXT_LENGTH=4096
+CONTEXT_DEFAULT
   if [ "${INSTALL_DOCTOR_OLLAMA_LOCAL_ONLY:-0}" = "1" ]; then
     # Match the Legion drop-in so reprovisioning preserves its existing policy.
     $SUDO bash -c '
