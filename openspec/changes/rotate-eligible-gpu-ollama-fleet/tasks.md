@@ -68,3 +68,18 @@ Installed SHA-256:
 The previous script remains with suffix
 `.pre-token-permissions-20261128`. This revision has not yet been
 adopted on Omen or Legion.
+
+The November 28 macOS arm64 canary advanced the existing launchd
+proxy from SHA-256 `3921750c…` to the Install Doctor stream fix
+`93f10788`, SHA-256
+`eaf722c94023aea7d0d84a17068f18d72b84438738316f405d7de86778177822`.
+Authenticated readbacks showed an empty admission queue while drained
+before and after restart. The marker was removed before reopening.
+The local proxy rejected a missing credential, and the Mac Tunnel
+endpoint rejected missing and invalid credentials. Both returned
+768 embedding dimensions to an authenticated caller. Ollama 0.40.13
+reported the pinned embedding model on 100% GPU at 2,048 context.
+The existing two-model allowlist remained in use. For rollback, use
+`~/.local/state/install-doctor/ollama-admission-proxy.pre-stream`
+under a verified drain and restart the same launchd job. Hosted
+LiteLLM transport and distributed admission are still open.
