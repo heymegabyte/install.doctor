@@ -94,3 +94,20 @@ SHA-256 `a26b14028cad2a847a19e89377996783db39e670ce2dcd1092357c71b8ee5442`
 under drain and passed a 768-dimensional authenticated embedding.
 Rollback copy: `~/.local/state/install-doctor/ollama-admission-proxy.pre-digest`.
 Omen's updated generation and hosted gateway rollout remain pending.
+
+The managed Mac completed an OpenAI-compatible tool cycle over its
+authenticated Tunnel route on November 28. The verifier required
+exactly one allowed tool, checked its arguments against the synthetic
+lookup key, correlated the result by tool-call ID, and verified the
+final answer. The first call took 34,820 ms and the follow-up 2,130 ms.
+Ollama reported all 6,725,776,178 loaded bytes on GPU for the approved
+`qwen2.5:7b-instruct` digest.
+
+This request used the OpenAI-compatible endpoint and loaded a
+32,768-token context. The native embedding test used 2,048. The Mac
+launchd Ollama job has no explicit `OLLAMA_CONTEXT_LENGTH`. This
+exposes a context-policy gap for OpenAI-compatible requests and a
+potential cold-load latency issue. Verify an explicit native default
+and enforce route-specific context limits before treating the Mac's
+OpenAI-compatible path as production-ready. No model or launchd
+configuration changed during this canary.
