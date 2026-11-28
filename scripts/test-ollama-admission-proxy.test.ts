@@ -18,9 +18,11 @@ test("streams hold admission slots until the upstream closes", { timeout: 10000 
   const { promise: upstreamClosed, resolve: markClosed } = Promise.withResolvers<void>();
   let upstreamRequests = 0;
   let inventoryRequests = 0;
-  let inventoryMode: "valid" | "missing" | "malformed" | "unavailable" | "oversized" | "timeout" = "valid";
-  const models = ["qwen2.5:7b-instruct", "nomic-embed-text:latest"]
-    .map((name) => ({ name, digest: "a".repeat(64) }));
+  let inventoryMode: "valid" | "missing" | "malformed" | "unavailable" | "oversized" | "timeout" | "drifted" = "valid";
+  const models = [
+    { name: "qwen2.5:7b-instruct", digest: "845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e" },
+    { name: "nomic-embed-text:latest", digest: "0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f" },
+  ];
   const upstream = createServer(async (request, response) => {
     if (request.url === "/api/tags") {
       inventoryRequests += 1;
@@ -28,7 +30,8 @@ test("streams hold admission slots until the upstream closes", { timeout: 10000 
       if (inventoryMode === "unavailable") response.writeHead(503);
       const value = inventoryMode === "malformed" ? "{"
         : inventoryMode === "oversized" ? " ".repeat(70000)
-        : JSON.stringify({ models: inventoryMode === "missing" ? models.slice(1) : models });
+        : JSON.stringify({ models: inventoryMode === "missing" ? models.slice(1)
+          : inventoryMode === "drifted" ? [{ ...models[0], digest: "a".repeat(64) }, models[1]] : models });
       response.end(value);
       return;
     }
@@ -112,11 +115,18 @@ test("streams hold admission slots until the upstream closes", { timeout: 10000 
   });
   assert.equal(excludedLocalModel.status, 403);
   await excludedLocalModel.text();
-  for (inventoryMode of ["missing", "malformed", "unavailable", "oversized", "timeout"] as const) {
+  for (inventoryMode of ["missing", "malformed", "unavailable", "oversized", "timeout", "drifted"] as const) {
     const unavailable = await admission("fixture-token");
     assert.equal(unavailable.status, 503, inventoryMode);
     assert.equal((await unavailable.json()).available, false);
   }
+  const refusedDriftedModel = await fetch(origin + "/api/generate", {
+    method: "POST",
+    headers: { Authorization: "Bearer fixture-token", "Content-Type": "application/json" },
+    body: JSON.stringify({ model: "qwen2.5:7b-instruct", prompt: "fixture" }),
+  });
+  assert.equal(refusedDriftedModel.status, 503);
+  assert.equal(upstreamRequests, 0);
   inventoryMode = "valid";
   const recoveredAdmission = await admission("fixture-token");
   assert.equal(recoveredAdmission.status, 200);

@@ -83,3 +83,14 @@ The existing two-model allowlist remained in use. For rollback, use
 `~/.local/state/install-doctor/ollama-admission-proxy.pre-stream`
 under a verified drain and restart the same launchd job. Hosted
 LiteLLM transport and distributed admission are still open.
+
+The Legion, Omen, and managed Mac inventories matched the approved
+digests for their configured model subsets. Install Doctor now uses
+those digests for both readiness and inference admission. The
+regression fixture changed an approved model's digest while retaining
+its name. Readiness and inference returned 503 and the upstream
+received zero inference requests. The Mac canary then deployed
+SHA-256 `a26b14028cad2a847a19e89377996783db39e670ce2dcd1092357c71b8ee5442`
+under drain and passed a 768-dimensional authenticated embedding.
+Rollback copy: `~/.local/state/install-doctor/ollama-admission-proxy.pre-digest`.
+Omen's updated generation and hosted gateway rollout remain pending.

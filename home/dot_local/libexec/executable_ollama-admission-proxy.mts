@@ -164,14 +164,18 @@ function isDraining(): boolean {
   }
 }
 
-const supportedModels = ["qwen2.5:7b-instruct", "qwen2.5-coder:14b", "nomic-embed-text:latest"];
+const approvedModelDigests = new Map<string, string>([
+  ["qwen2.5:7b-instruct", "845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e"],
+  ["qwen2.5-coder:14b", "9ec8897f747e246e970bc5cfdda85d22f1123dc2e3d34978a010a75968716849"],
+  ["nomic-embed-text:latest", "0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f"],
+]);
 const configuredModels = process.env.OLLAMA_PROXY_MODELS;
 const selectedModels = configuredModels === undefined
-  ? supportedModels
+  ? [...approvedModelDigests.keys()]
   : configuredModels.split(",").map((model) => model.trim());
 const allowedModels = new Set(selectedModels);
 if (allowedModels.size !== selectedModels.length ||
-    selectedModels.some((model) => !supportedModels.includes(model))) {
+    selectedModels.some((model) => !approvedModelDigests.has(model))) {
   throw new Error("OLLAMA_PROXY_MODELS must be a nonempty, unique subset of supported local models");
 }
 const maxInventoryBytes = 64 * 1024;
@@ -207,12 +211,11 @@ async function checkLocalInventory(): Promise<boolean> {
     const models = new Set<string>();
     const entries: readonly unknown[] = inventory.models;
     for (const entry of entries) {
-      if (entry && typeof entry === "object" &&
-          "name" in entry && typeof entry.name === "string" &&
-          "digest" in entry && typeof entry.digest === "string" &&
-          /^[0-9a-f]{64}$/.test(entry.digest)) {
-        models.add(entry.name);
-      }
+      if (!entry || typeof entry !== "object" ||
+          !("name" in entry) || typeof entry.name !== "string" || !allowedModels.has(entry.name)) continue;
+      if (models.has(entry.name) || !("digest" in entry) ||
+          approvedModelDigests.get(entry.name) !== entry.digest) return false;
+      models.add(entry.name);
     }
     return [...allowedModels].every((model) => models.has(model));
   } catch {
@@ -408,6 +411,12 @@ async function handleGatewayRequest(req: IncomingMessage, res: ServerResponse): 
     }
     if (body === null || res.destroyed) {
       inFlight -= 1;
+      return;
+    }
+    const ready = await localInventoryReady();
+    if (!ready || isDraining() || res.destroyed) {
+      inFlight -= 1;
+      if (!res.destroyed) writeJsonResponse(res, 503, { error: "Ollama local model inventory is unavailable" }, false);
       return;
     }
     delete headers["transfer-encoding"];
