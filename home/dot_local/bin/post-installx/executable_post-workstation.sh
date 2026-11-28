@@ -3354,7 +3354,7 @@ ConditionACPower=true
 
 [Service]
 Type=oneshot
-ExecStart=/sbin/zpool trim -r 128M %i
+ExecStart=/sbin/zpool trim -w -r 128M %i
 EOF
     cat > "$TMP_DIR/zfs-trim-weekly@.timer" <<'EOF'
 [Unit]
