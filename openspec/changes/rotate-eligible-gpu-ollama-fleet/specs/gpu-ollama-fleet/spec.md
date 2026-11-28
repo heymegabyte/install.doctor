@@ -50,3 +50,14 @@ managed drift or a pending daemon reload until maintenance.
 #### Scenario: Linux service stopped for maintenance
 - **WHEN** the unit is stopped and the operator reapplies provisioning
 - **THEN** the recipe installs the needed drop-ins, reloads systemd, and enables and starts the service
+
+### Requirement: Gate Linux provisioning on observed memory pressure
+
+Use Linux full memory pressure over the kernel's ten-second reporting
+window when available. Provisioning SHALL defer at 1.00 percent or above
+and retain the existing swap-usage fallback when the signal is unavailable.
+
+#### Scenario: Idle swap remains allocated
+
+- **WHEN** Linux has allocated swap and a valid full pressure measurement below 1.00 percent
+- **THEN** swap allocation alone does not stop provisioning and the other eligibility checks still apply

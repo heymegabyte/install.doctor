@@ -186,3 +186,13 @@ remove the newly owned drop-in, reload systemd, and restart Ollama.
   normal recipe took its existing swap-pressure skip at 4 GiB.
   For a changed Linux configuration, drain admission and stop the unit
   in maintenance before reapplying the hook.
+
+- [x] Use kernel PSI full avg10 for Linux memory pressure admission.
+  On November 28 Omen showed 4 GiB of allocated swap, 15 GiB of
+  available RAM, 0.00 percent full pressure and zero swap I/O in
+  two sampled intervals. The normal recipe reached approved model
+  verification and preserved its native Ollama PID 1955635.
+  Fixtures accepted idle swap, deferred at the 1.00 percent full
+  pressure threshold and retained the 4 GiB swap fallback for an
+  invalid PSI sample. This threshold gates provisioning. It does
+  not establish model sizing or concurrent workload headroom.

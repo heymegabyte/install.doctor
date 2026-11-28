@@ -43,6 +43,8 @@ fi
 AVAIL_RAM_GIB=0
 FREE_DISK_GIB=0
 SWAP_USED_GIB=0
+MEMORY_PRESSURE=unavailable
+MEMORY_PRESSURE_HIGH=0
 
 if [ "$OS" = "macos" ]; then
   TOTAL_BYTES="$(sysctl -n hw.memsize 2>/dev/null || echo 0)"
@@ -60,11 +62,26 @@ else
   SWAP_TOTAL_KB="$(awk '/SwapTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
   SWAP_FREE_KB="$(awk '/SwapFree:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
   SWAP_USED_GIB=$(( (SWAP_TOTAL_KB - SWAP_FREE_KB) / 1048576 ))
+  # Allocated swap can remain after a workload ends. PSI measures recent full stalls.
+  if pressure=$(LC_ALL=C awk '
+    $1 == "full" && $2 ~ /^avg10=[0-9]+[.][0-9]+$/ {
+      sub(/^avg10=/, "", $2)
+      if ($2 + 0 <= 100) { print $2; found=1 }
+    }
+    END { if (!found) exit 1 }
+  ' /proc/pressure/memory 2>/dev/null); then
+    MEMORY_PRESSURE="$pressure% full avg10"
+    if LC_ALL=C awk -v pressure="$pressure" 'BEGIN { exit !(pressure >= 1.00) }'; then
+      MEMORY_PRESSURE_HIGH=1
+    fi
+  elif [ "$SWAP_USED_GIB" -ge 4 ]; then
+    MEMORY_PRESSURE_HIGH=1
+  fi
   FREE_DISK_GIB="$(df -BG / | awk 'NR==2 {gsub("G","",$4); print $4}')"
 fi
 
-if [ "$AVAIL_RAM_GIB" -lt 8 ] || [ "$SWAP_USED_GIB" -ge 4 ] || [ "$FREE_DISK_GIB" -lt 25 ]; then
-  log "Host ineligible for local Ollama (avail_ram=${AVAIL_RAM_GIB}GiB, swap_used=${SWAP_USED_GIB}GiB, free_disk=${FREE_DISK_GIB}GiB) — skipping"
+if [ "$AVAIL_RAM_GIB" -lt 8 ] || [ "$MEMORY_PRESSURE_HIGH" -eq 1 ] || [ "$FREE_DISK_GIB" -lt 25 ]; then
+  log "Host ineligible for local Ollama (avail_ram=${AVAIL_RAM_GIB}GiB, swap_used=${SWAP_USED_GIB}GiB, pressure=$MEMORY_PRESSURE, free_disk=${FREE_DISK_GIB}GiB) — skipping"
   exit 0
 fi
 
