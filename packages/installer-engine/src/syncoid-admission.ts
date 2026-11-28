@@ -141,7 +141,7 @@ export function planSyncoidAdmission(policyInput: unknown, observationInput: unk
   if (!sameEndpoint(policy.destination, observed.destination)) findings.push({ severity: 'blocked', code: 'endpoint-mismatch', subject: policy.destination.dataset, detail: 'destination host, host key, pool GUID, dataset, or dataset GUID differs from policy' });
   if (canonical(policy.expectedIdentity) !== canonical(observed.effectiveIdentity)) findings.push({ severity: 'blocked', code: 'identity-mismatch', subject: policy.expectedIdentity.identityId, detail: 'effective replication identity does not exactly match the destination-bound policy' });
   if (observed.effectiveIdentity.interactiveShell || observed.effectiveIdentity.administrativeAccess || !observed.effectiveIdentity.delegatedDatasetOnly) findings.push({ severity: 'blocked', code: 'identity-overprivileged', subject: observed.effectiveIdentity.identityId, detail: 'replication identity has shell, administration, or non-dataset authority' });
-  if (observed.sourceSnapshots.length === 0 && observed.sourceBookmarks.length === 0) findings.push({ severity: 'blocked', code: 'source-unavailable', subject: observed.source.dataset, detail: 'source has no observed snapshot or bookmark recovery point to replicate' });
+  if (observed.sourceSnapshots.length === 0) findings.push({ severity: 'blocked', code: 'source-unavailable', subject: observed.source.dataset, detail: 'source has no observed snapshot to send' });
   if (observed.destination.mounted || !observed.destination.readOnly) findings.push({ severity: 'blocked', code: 'destination-mounted', subject: observed.destination.dataset, detail: 'replica must remain unmounted and read-only outside replication' });
 
   const projected = observed.destination.allocatedBytes + policy.capacity.estimatedTransferBytes;
@@ -156,22 +156,20 @@ export function planSyncoidAdmission(policyInput: unknown, observationInput: unk
     if (observed.source.historyMode === 'plain' || observed.destination.historyMode === 'plain') findings.push({ severity: 'blocked', code: 'history-mode-mismatch', subject: observed.destination.dataset, detail: 'raw and non-raw replication histories must never be mixed' });
   } else if (observed.source.historyMode === 'raw' || observed.destination.historyMode === 'raw') findings.push({ severity: 'blocked', code: 'history-mode-mismatch', subject: observed.destination.dataset, detail: 'plain replication cannot continue a raw encrypted history' });
 
-  const sourceGuids = new Set([...observed.sourceSnapshots, ...observed.sourceBookmarks].map(item => item.guid));
-  const destinationGuids = new Set([...observed.destinationSnapshots, ...observed.destinationBookmarks].map(item => item.guid));
-  const anchors = [...sourceGuids].filter(guid => destinationGuids.has(guid));
-  const sourceOrder = new Map(observed.sourceSnapshots.map(item => [item.guid, item.createdTxg]));
-  anchors.sort((left, right) => (sourceOrder.get(right) ?? -1) - (sourceOrder.get(left) ?? -1) || left.localeCompare(right));
-  const commonAnchorGuid = anchors[0] ?? null;
-  if (commonAnchorGuid) findings.push({ severity: 'info', code: 'common-anchor', subject: commonAnchorGuid, detail: 'latest common snapshot or bookmark anchors incremental replication' });
-  else if (observed.destinationSnapshots.length > 0 || observed.destinationBookmarks.length > 0) findings.push({ severity: 'blocked', code: 'common-anchor-missing', subject: observed.destination.dataset, detail: 'populated destination has no common snapshot or bookmark; explicit reseed review is required' });
+  const sourceSnapshots = new Set(observed.sourceSnapshots.map(item => item.guid));
+  const sourceGuids = new Set([...sourceSnapshots, ...observed.sourceBookmarks.map(item => item.guid)]);
+  // OpenZFS accepts a bookmark on the sender only. Order anchors by receiver-local TXG.
+  const anchor = observed.destinationSnapshots.filter(snapshot => sourceGuids.has(snapshot.guid))
+    .sort((a, b) => b.createdTxg - a.createdTxg || a.guid.localeCompare(b.guid))[0];
+  const commonAnchorGuid = anchor?.guid ?? null;
+  if (anchor) findings.push({ severity: 'info', code: 'common-anchor', subject: anchor.guid, detail: 'receiver snapshot matches a sender snapshot or bookmark' });
+  else if (observed.destinationSnapshots.length > 0 || observed.destinationBookmarks.length > 0) findings.push({ severity: 'blocked', code: 'common-anchor-missing', subject: observed.destination.dataset, detail: 'populated destination has no snapshot matching a sender base; explicit reseed review is required' });
 
-  if (commonAnchorGuid) {
-    // Transaction groups are local to the pool that created the snapshot.
-    const destinationAnchorTxg = observed.destinationSnapshots.find(snapshot => snapshot.guid === commonAnchorGuid)?.createdTxg;
-    const destinationOnly = observed.destinationSnapshots.filter(snapshot =>
-      !sourceGuids.has(snapshot.guid) &&
-      (destinationAnchorTxg === undefined || snapshot.createdTxg >= destinationAnchorTxg));
-    if (destinationOnly.length > 0) findings.push({ severity: 'blocked', code: 'destination-diverged', subject: observed.destination.dataset, detail: `${destinationOnly.length} destination-only snapshot(s) cannot be proven older than the common anchor; automatic rollback and deletion are forbidden` });
+  let receiverBaseCurrent = false;
+  if (anchor) {
+    receiverBaseCurrent = !observed.destinationSnapshots.some(snapshot =>
+      snapshot.guid !== anchor.guid && snapshot.createdTxg >= anchor.createdTxg);
+    if (!receiverBaseCurrent) findings.push({ severity: 'blocked', code: 'destination-diverged', subject: observed.destination.dataset, detail: 'receiver has another snapshot not proven older than the common anchor; automatic rollback and deletion are forbidden' });
   }
   for (const hold of observed.holds) findings.push({ severity: 'info', code: 'dependency-preserved', subject: hold.snapshotGuid, detail: `preserve hold tags: ${[...new Set(hold.tags)].sort().join(', ')}` });
   for (const bookmark of observed.destinationBookmarks) findings.push({ severity: 'info', code: 'dependency-preserved', subject: bookmark.name, detail: 'preserve destination bookmark as replication history' });
@@ -179,7 +177,9 @@ export function planSyncoidAdmission(policyInput: unknown, observationInput: unk
   let resumeTokenDigest: string | null = null;
   if (observed.resumeToken) {
     const token = observed.resumeToken;
-    if (token.sourceDatasetGuid !== policy.source.datasetGuid || token.destinationDatasetGuid !== policy.destination.datasetGuid || !sourceGuids.has(token.baseGuid) || !destinationGuids.has(token.baseGuid) || !sourceGuids.has(token.targetGuid)) findings.push({ severity: 'blocked', code: 'resume-invalid', subject: policy.destination.dataset, detail: 'resume token is not bound to this dataset pair, a common base, and its source target history' });
+    if (token.sourceDatasetGuid !== policy.source.datasetGuid || token.destinationDatasetGuid !== policy.destination.datasetGuid ||
+        !receiverBaseCurrent || token.baseGuid !== commonAnchorGuid || token.baseGuid === token.targetGuid ||
+        !sourceSnapshots.has(token.targetGuid)) findings.push({ severity: 'blocked', code: 'resume-invalid', subject: policy.destination.dataset, detail: 'resume token must match this dataset pair, the current receiver base, and a distinct sender snapshot' });
     else {
       resumeTokenDigest = token.tokenDigest;
       findings.push({ severity: 'info', code: 'resume-ready', subject: policy.destination.dataset, detail: 'validated resumable receive token is preferred over starting another transfer' });

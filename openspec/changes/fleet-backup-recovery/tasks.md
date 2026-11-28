@@ -341,3 +341,19 @@ manual review. Cross-pool numeric comparisons are excluded.
   for active drift or a pending systemd reload. The actual Legion
   hook took its host-owned-unit skip and preserved its invocation.
   A fresh GNOME login under the reusable unit remains unverified.
+
+### Sender and receiver incremental anchors
+
+- [x] Require an actual receiver snapshot for incremental admission.
+  Accept the matching sender snapshot or bookmark. Use receiver-local
+  transaction groups to establish that no later or ambiguous snapshot
+  would require rollback. A resume token must refer to the current
+  receiver base and a distinct, real sender target snapshot.
+- [x] On November 28, a disposable encrypted receiver on Proxmox
+  accepted an incremental from a sender bookmark and produced a
+  matching target GUID. After the fixture's receiver base snapshot
+  was removed and only its bookmark remained, the next incremental
+  was refused and created no target snapshot. The AES-256-GCM
+  receiver remained unmounted. The fixture datasets and ephemeral
+  key were removed. Production receiver admission and scheduling
+  remain open.

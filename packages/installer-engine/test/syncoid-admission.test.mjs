@@ -165,5 +165,38 @@ test('orders destination divergence by receiver-local transaction groups', () =>
   assert.equal(planSyncoidAdmission(policy, candidate).status, 'ready');
 
   candidate.destinationSnapshots.shift();
-  assert.ok(planSyncoidAdmission(policy, candidate).findings.some(item => item.code === 'destination-diverged'));
+  assert.ok(planSyncoidAdmission(policy, candidate).findings.some(item => item.code === 'common-anchor-missing'));
+});
+
+test('requires a receiver snapshot and allows a bookmark on the sender', () => {
+  const candidate = structuredClone(observation);
+  candidate.sourceSnapshots.shift();
+  const ready = planSyncoidAdmission(policy, candidate);
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.commonAnchorGuid, 'snap-1');
+
+  candidate.destinationSnapshots = [];
+  candidate.holds = [];
+  const blocked = planSyncoidAdmission(policy, candidate);
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.commonAnchorGuid, null);
+  assert.ok(blocked.findings.some(item => item.code === 'common-anchor-missing'));
+});
+
+test('requires the current receiver base and a real sender target for resume', () => {
+  const candidate = structuredClone(observation);
+  candidate.sourceSnapshots.push({ name: 'rpool/data@s3', guid: 'snap-3', createdTxg: 30 });
+  candidate.destinationSnapshots.push({ name: 'backup/zen/data@s2', guid: 'snap-2', createdTxg: 11 });
+  candidate.resumeToken = { tokenDigest: 'b'.repeat(64), sourceDatasetGuid: policy.source.datasetGuid,
+    destinationDatasetGuid: policy.destination.datasetGuid, baseGuid: 'snap-1', targetGuid: 'snap-3' };
+  const stale = planSyncoidAdmission(policy, candidate);
+  assert.equal(stale.commonAnchorGuid, 'snap-2');
+  assert.equal(stale.transfer.resumeTokenDigest, null);
+  assert.ok(stale.findings.some(item => item.code === 'resume-invalid'));
+
+  candidate.resumeToken.baseGuid = 'snap-2';
+  assert.equal(planSyncoidAdmission(policy, candidate).status, 'ready');
+  candidate.sourceSnapshots.pop();
+  candidate.sourceBookmarks.push({ name: 'rpool/data#s3', guid: 'snap-3' });
+  assert.ok(planSyncoidAdmission(policy, candidate).findings.some(item => item.code === 'resume-invalid'));
 });
