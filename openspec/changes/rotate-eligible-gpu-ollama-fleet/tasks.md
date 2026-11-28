@@ -167,3 +167,11 @@ An authenticated OpenAI-compatible Tunnel request then completed
 with a 4,096-token context and all 4,920,128,306 bytes of the pinned
 model reported in GPU memory. To revert the Omen change, drain first,
 remove the newly owned drop-in, reload systemd, and restart Ollama.
+
+- [x] Reconcile the macOS native launch agent without restarting an active job.
+  On 2026-11-28 UTC, ran the normal recipe on the managed Mac. The equivalent
+  plist passed with approved model digest prefix `845dbda0ea48` and native
+  PID 71654. A candidate using an isolated cache path containing an ampersand
+  returned exit 20 and preserved both PID and installed plist SHA-256.
+  This canary exercised the loaded-job paths. Fresh activation and the
+  unmanaged-job guard require a separate idle fixture or canary.

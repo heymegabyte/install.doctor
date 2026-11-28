@@ -121,7 +121,12 @@ if [ "$OS" = "macos" ]; then
   MODEL_DIR="$CACHE_ROOT/models"
   mkdir -p "$MODEL_DIR" "$HOME/Library/LaunchAgents"
   PLIST="$HOME/Library/LaunchAgents/com.megabyte.ollama.plist"
-  cat >"$PLIST" <<EOF
+  PLIST_CANDIDATE="$(mktemp "$PLIST.XXXXXX")"
+  trap 'rm -f -- "$PLIST_CANDIDATE"' EXIT
+  xml_text() {
+    printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+  }
+  cat >"$PLIST_CANDIDATE" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -130,7 +135,7 @@ if [ "$OS" = "macos" ]; then
   <string>com.megabyte.ollama</string>
   <key>ProgramArguments</key>
   <array>
-    <string>$(command -v ollama)</string>
+    <string>$(xml_text "$(command -v ollama)")</string>
     <string>serve</string>
   </array>
   <key>EnvironmentVariables</key>
@@ -140,7 +145,7 @@ if [ "$OS" = "macos" ]; then
     <key>OLLAMA_NO_CLOUD</key>
     <string>1</string>
     <key>OLLAMA_MODELS</key>
-    <string>$MODEL_DIR</string>
+    <string>$(xml_text "$MODEL_DIR")</string>
     <key>OLLAMA_NUM_PARALLEL</key>
     <string>2</string>
     <key>OLLAMA_CONTEXT_LENGTH</key>
@@ -161,15 +166,34 @@ if [ "$OS" = "macos" ]; then
   <key>KeepAlive</key>
   <true/>
   <key>StandardOutPath</key>
-  <string>$CACHE_ROOT/ollama.log</string>
+  <string>$(xml_text "$CACHE_ROOT/ollama.log")</string>
   <key>StandardErrorPath</key>
-  <string>$CACHE_ROOT/ollama.err.log</string>
+  <string>$(xml_text "$CACHE_ROOT/ollama.err.log")</string>
 </dict>
 </plist>
 EOF
-  brew services stop ollama >/dev/null 2>&1 || true
-  launchctl unload "$PLIST" >/dev/null 2>&1 || true
-  launchctl load -w "$PLIST"
+  desired_plist="$(plutil -convert xml1 -o - -- "$PLIST_CANDIDATE")"
+  installed_plist=""
+  if [ -e "$PLIST" ]; then
+    installed_plist="$(plutil -convert xml1 -o - -- "$PLIST")"
+  fi
+  launch_domain="gui/$(id -u)"
+  if launchctl print "$launch_domain/com.megabyte.ollama" >/dev/null 2>&1; then
+    if [ "$desired_plist" != "$installed_plist" ]; then
+      warn "Managed Ollama configuration differs. Drain and stop the job during maintenance before applying this change"
+      exit 20
+    fi
+  else
+    if launchctl print "$launch_domain/homebrew.mxcl.ollama" >/dev/null 2>&1 ||
+      curl --max-time 2 -fsS http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
+      warn "An unmanaged Ollama service is present. Drain it during maintenance before enabling managed Ollama"
+      exit 20
+    fi
+    if [ "$desired_plist" != "$installed_plist" ]; then
+      mv -f -- "$PLIST_CANDIDATE" "$PLIST"
+    fi
+    launchctl load -w "$PLIST"
+  fi
 else
   SUDO=""
   [ "$(id -u)" -ne 0 ] && SUDO="sudo"
