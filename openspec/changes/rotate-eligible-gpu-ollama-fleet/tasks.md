@@ -141,3 +141,19 @@ HTTP request, zero active slots and available admission were observed
 within 347 ms. This proves cancellation propagation to the Mac
 proxy's admission counter. It does not measure when native GPU
 execution stopped or establish hosted multiworker coordination.
+
+The reusable proxy now uses an overall upstream deadline instead of
+a socket idle timeout. The configured budget starts when the proxy
+opens the native request. Fixtures used a two-second budget: a stream
+that emitted data every 50 ms was terminated at the deadline, and a
+request with no upstream response headers received HTTP 504. The
+production default is five minutes. This does not change the separate
+client upload deadline.
+
+The managed Mac adopted SHA-256
+`342e77f3bffef64a88099a8344ed9b695139cd8b44302b0cbf91994d448d8cad`
+under a zero-in-flight drain and returned a 768-dimensional embedding
+over the authenticated Tunnel after reopening. The deadline cases
+were exercised against an isolated native fixture. The retained
+rollback is `~/.local/state/install-doctor/ollama-admission-proxy.pre-deadline`.
+Other hosts and hosted LiteLLM remain separate rollout targets.

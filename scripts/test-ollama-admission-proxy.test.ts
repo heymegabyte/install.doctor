@@ -49,10 +49,15 @@ test("streams hold admission slots until the upstream closes", { timeout: 10000 
     assert.equal(body.options?.temperature ?? body.temperature, 0);
     assert.equal(body.keep_alive, upstreamRequests === 1 ? 0 : 1800);
     if (upstreamRequests === 1) response.once("close", markClosed);
+    if (upstreamRequests === 5) return;
     response.write('{"partial":true}\n');
     if (upstreamRequests === 3) {
       await delay(100);
       response.destroy();
+    }
+    if (upstreamRequests === 4) {
+      const ticker = setInterval(() => response.write('{"partial":true}\n'), 50);
+      response.once("close", () => clearInterval(ticker));
     }
   });
   upstream.listen(0, "127.0.0.1");
@@ -78,6 +83,7 @@ test("streams hold admission slots until the upstream closes", { timeout: 10000 
       OLLAMA_PROXY_PORT: String(proxyAddress.port),
       OLLAMA_PROXY_MODELS: models.map(({ name }) => name).join(","),
       OLLAMA_UPSTREAM_PORT: String(upstreamAddress.port),
+      OLLAMA_PROXY_TIMEOUT_MS: "2000",
       OLLAMA_GATEWAY_TOKEN_FILE: tokenPath,
       OLLAMA_PROXY_DRAIN_FILE: drainPath,
     },
@@ -274,4 +280,16 @@ test("streams hold admission slots until the upstream closes", { timeout: 10000 
     }
     await delay(20, undefined, { signal: retryDeadline });
   }
+  const active = await generate(AbortSignal.timeout(4_000));
+  assert.equal(active.status, 200);
+  const streaming = active.body?.getReader();
+  assert(streaming);
+  let chunks = 0;
+  await assert.rejects(async () => {
+    while (!(await streaming.read()).done) chunks++;
+  }, /terminated/);
+  assert.ok(chunks > 3, "The upstream must keep streaming during the deadline test");
+  const noHeaders = await generate(AbortSignal.timeout(4_000));
+  assert.equal(noHeaders.status, 504);
+  assert.deepEqual(await noHeaders.json(), { error: "Upstream Ollama deadline exceeded" });
 });

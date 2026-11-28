@@ -432,7 +432,6 @@ async function handleGatewayRequest(req: IncomingMessage, res: ServerResponse): 
       method,
       path,
       headers,
-      timeout: CONFIG.upstreamTimeoutMs,
     },
     (upstreamRes) => {
       const responseHeaders: Record<string, string | string[]> = {};
@@ -456,10 +455,16 @@ async function handleGatewayRequest(req: IncomingMessage, res: ServerResponse): 
     },
   );
 
-  upstreamReq.once("close", () => { inFlight -= 1; });
-
-  upstreamReq.on("timeout", () => {
-    upstreamReq.destroy(new Error("Upstream Ollama request timed out"));
+  const deadline = setTimeout(() => {
+    if (!res.headersSent) {
+      writeJsonResponse(res, 504, { error: "Upstream Ollama deadline exceeded" }, headOnly);
+    }
+    upstreamReq.destroy(new Error("Upstream Ollama deadline exceeded"));
+  }, CONFIG.upstreamTimeoutMs);
+  deadline.unref();
+  upstreamReq.once("close", () => {
+    clearTimeout(deadline);
+    inFlight -= 1;
   });
 
   upstreamReq.on("error", (err) => {
@@ -470,7 +475,7 @@ async function handleGatewayRequest(req: IncomingMessage, res: ServerResponse): 
         { error: `Upstream Ollama error: ${err.message}` },
         headOnly,
       );
-    } else if (!res.destroyed) {
+    } else if (!res.destroyed && !res.writableEnded) {
       res.destroy();
     }
   });
@@ -490,7 +495,7 @@ async function handleGatewayRequest(req: IncomingMessage, res: ServerResponse): 
 }
 
 // Bound the time a partial upload can hold an admission slot. Streaming
-// responses are governed separately by the upstream socket timeout.
+// responses have a separate overall upstream deadline.
 const server = createServer({
   headersTimeout: 10_000,
   requestTimeout: 30_000,
