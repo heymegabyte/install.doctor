@@ -11,8 +11,8 @@ receive neither that password nor the private identity.
 A version 1 catalog is a JSON object with `version: 1` and an
 `entries` array. Each entry has a unique combination of `kind`,
 `target`, and `generation`, plus the native recovery material encoded
-in `material`. Record the encoding, native fingerprint where available,
-and the backup generations it covers. Include key material and the
+in `material`. Use `encoding`, an optional native `fingerprint`, and
+a nonempty `backupGenerations` array of distinct generation identifiers. Include key material and the
 minimum bootstrap access needed by the covered services. Preserve
 historical entries until their recovery points expire or their replacement
 has passed a restore. Use the service's native keys and encryption
@@ -40,6 +40,7 @@ umask 077
 age-keygen 2>recipient.log | age -p -o identity.age
 sed -n 's/^Public key: //p' recipient.log > recipient.txt
 test -s recipient.txt
+bash scripts/validate-offline-recovery-catalog.sh < catalog.json
 age -R recipient.txt -o catalog.age catalog.json
 ```
 
@@ -56,6 +57,7 @@ approved record, then decrypt to protected volatile storage:
 ```sh
 umask 077
 age -d -i identity.age -o recovered-catalog.json catalog.age
+bash scripts/validate-offline-recovery-catalog.sh < recovered-catalog.json
 ```
 
 Use the native client for each covered key and restore a known artifact
