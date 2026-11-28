@@ -391,3 +391,15 @@ manual review. Cross-pool numeric comparisons are excluded.
   is retained at `~/.ssh/omen-ssh-proxy.sh.pre-omen-scope` for targeted
   rollback. The Coolify and Zen controller entries still need their
   own route canaries and adoption.
+
+- [x] Deploy Install Doctor `51f62b3e` at the Coolify controller
+  entry point. Both strict-key paths returned the same Coolify boot
+  ID. The forced Cloudflare path reached the host's IPv6 loopback
+  SSH listener. The exact installed file matched the approved
+  revision. The previous helper remains at
+  `~/.ssh/coolify-ssh-proxy.sh.pre-coolify-scope` for targeted rollback.
+- [ ] Verify Zen connectivity before deploying the shared helper
+  to its controller entry. The temporary scoped forced-Tunnel
+  candidate reached a WebSocket handshake error on November 28.
+  Its target credentials stayed scoped to Zen. The installed
+  Zen helper was not changed.
