@@ -123,3 +123,12 @@ inventory. Native Ollama reported 2,048 context and all
 for the OpenAI-compatible path. The separate native request limit
 and hosted gateway acceptance are outside this test. Roll back with
 `~/.local/state/install-doctor/ollama.pre-context.plist` under drain.
+
+Two authenticated Tunnel requests verified the managed Mac's context
+behavior with caller overrides. The OpenAI-compatible chat request
+provided 65,536 at both the top level and inside `options`; native
+Ollama reported 2,048 context. The native generate request supplied
+`options.num_ctx=65536`; the proxy clamped it and native Ollama
+reported 4,096 context. Both responses completed with the approved
+model fully on the GPU. This covers the tested override shapes on the
+Mac origin. The hosted LiteLLM path remains unverified.
