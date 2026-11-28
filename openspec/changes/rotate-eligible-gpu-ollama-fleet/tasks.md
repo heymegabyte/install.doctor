@@ -173,5 +173,5 @@ remove the newly owned drop-in, reload systemd, and restart Ollama.
   plist passed with approved model digest prefix `845dbda0ea48` and native
   PID 71654. A candidate using an isolated cache path containing an ampersand
   returned exit 20 and preserved both PID and installed plist SHA-256.
-  This canary exercised the loaded-job paths. Fresh activation and the
-  unmanaged-job guard require a separate idle fixture or canary.
+  A macOS fixture verified fresh activation with a valid plist and refusal to
+  activate while a Homebrew job is present.
