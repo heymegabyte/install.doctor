@@ -107,10 +107,12 @@ fi
 cleanup_probe
 trap - EXIT
 log_info "TPM2 seal/unseal roundtrip and enrolled credential read succeeded."
-$SUDO install -d -m 0755 /usr/local/libexec
+umask 077
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
 
 # Install the helper for the credential that systemd delivers at activation.
-$SUDO tee /usr/local/libexec/tpm2-keyring-unlock >/dev/null <<'EOF'
+cat >"$stage/tpm2-keyring-unlock" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 TARGET_UID="${1:?Expected the GNOME user ID}"
@@ -137,10 +139,10 @@ if ! lock_state=$("${gnome_user[@]}" /usr/bin/gdbus call --session --timeout 3 \
   exit 1
 fi
 EOF
-$SUDO chmod 0755 /usr/local/libexec/tpm2-keyring-unlock
+bash -n "$stage/tpm2-keyring-unlock"
 
 # Install the system unit for the verified graphical user.
-sed "s/@TARGET_UID@/$target_uid/g" <<'EOF' | $SUDO tee /etc/systemd/system/tpm2-keyring-unlock.service >/dev/null
+sed "s/@TARGET_UID@/$target_uid/g" <<'EOF' > "$stage/tpm2-keyring-unlock.service"
 [Unit]
 Description=TPM2-Backed GNOME Keyring Unlock Helper (with PAM Password Fallback)
 After=user@@TARGET_UID@.service
@@ -159,7 +161,52 @@ RemainAfterExit=yes
 WantedBy=multi-user.target
 EOF
 
-$SUDO systemctl daemon-reload
-$SUDO systemctl enable --now tpm2-keyring-unlock.service
+$SUDO bash -s -- "$stage" <<'RECONCILE'
+set -euo pipefail
+exec 9>/run/install-doctor-tpm2-keyring.lock
+flock -w 10 9
+
+stage=$1
+helper=/usr/local/libexec/tpm2-keyring-unlock
+unit=tpm2-keyring-unlock.service
+unit_path="/etc/systemd/system/$unit"
+
+matches() {
+  local target=$1 mode=$2
+  [[ -f "$target" && ! -L "$target" &&
+    "$(stat -c '%u:%g:%a' "$target")" == "0:0:$mode" ]] &&
+    cmp -s -- "$stage/${target##*/}" "$target"
+}
+replace() (
+  local target=$1 mode=$2 candidate
+  candidate=$(mktemp "$target.candidate.XXXXXX")
+  trap 'rm -f -- "$candidate"' EXIT
+  install -o root -g root -m "$mode" "$stage/${target##*/}" "$candidate"
+  mv -fT -- "$candidate" "$target"
+)
+
+state=$(systemctl show "$unit" -p ActiveState --value)
+case "$state" in
+  active)
+    if ! matches "$helper" 755 || ! matches "$unit_path" 644 ||
+       [[ "$(systemctl show "$unit" -p NeedDaemonReload --value)" != no ]]; then
+      printf 'TPM keyring configuration differs. Stop the unit during maintenance before reapplying.\n' >&2
+      exit 20
+    fi
+    printf 'The active TPM keyring unit already matches the candidate.\n'
+    ;;
+  inactive|failed)
+    install -d -m 0755 /usr/local/libexec
+    matches "$helper" 755 || replace "$helper" 0755
+    matches "$unit_path" 644 || replace "$unit_path" 0644
+    systemctl daemon-reload
+    systemctl enable --now "$unit"
+    ;;
+  *)
+    printf 'TPM keyring activation deferred while the unit state is %s.\n' "$state" >&2
+    exit 20
+    ;;
+esac
+RECONCILE
 
 log_info "TPM2-backed GNOME Keyring unlock service configured. Verify a fresh graphical session before relying on it."

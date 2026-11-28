@@ -331,3 +331,13 @@ manual review. Cross-pool numeric comparisons are excluded.
   and the source host unavailable. On November 28 the trusted
   controller's explicit local resolver still returned exit 1 for the
   `encryption-password` reference.
+
+### TPM keyring credential reapply
+
+- [x] Preserve the installed reusable TPM keyring helper and unit
+  during equivalent active reprovisioning. On November 28 the
+  privileged Linux reconciliation fixture verified first activation,
+  unchanged inode and modification times on reapply, and exit 20
+  for active drift or a pending systemd reload. The actual Legion
+  hook took its host-owned-unit skip and preserved its invocation.
+  A fresh GNOME login under the reusable unit remains unverified.
