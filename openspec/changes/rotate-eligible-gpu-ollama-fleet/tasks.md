@@ -132,3 +132,12 @@ Ollama reported 2,048 context. The native generate request supplied
 reported 4,096 context. Both responses completed with the approved
 model fully on the GPU. This covers the tested override shapes on the
 Mac origin. The hosted LiteLLM path remains unverified.
+
+A November 28 authenticated OpenAI-compatible stream through the Mac
+Tunnel returned HTTP 200 and `text/event-stream`. The first bytes
+arrived after 8,220 ms. The local admission check showed one active
+request while the client was reading. After the client canceled the
+HTTP request, zero active slots and available admission were observed
+within 347 ms. This proves cancellation propagation to the Mac
+proxy's admission counter. It does not measure when native GPU
+execution stopped or establish hosted multiworker coordination.
