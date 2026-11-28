@@ -6,6 +6,8 @@ const id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/@#+-]{0,255}$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const fingerprint = z.string().regex(/^SHA256:[A-Za-z0-9+/]{20,86}={0,2}$/);
 const bytes = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const poolFeature = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
+const poolFeatureState = z.enum(['disabled', 'enabled', 'active']);
 
 const EndpointSchema = z.strictObject({
   hostId: id,
@@ -64,7 +66,8 @@ export const SyncoidObservationSchema = z.strictObject({
   evidenceDigest: digest,
   readOnly: z.literal(true),
   source: EndpointSchema.extend({ mounted: z.boolean(), encryption: z.enum(['native', 'off']), keyLoaded: z.boolean(), historyMode: z.enum(['raw', 'plain', 'empty']) }),
-  destination: EndpointSchema.extend({ mounted: z.boolean(), readOnly: z.boolean(), encryption: z.enum(['native', 'off']), keyLoaded: z.boolean(), historyMode: z.enum(['raw', 'plain', 'empty']), sizeBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), allocatedBytes: bytes }),
+  destination: EndpointSchema.extend({ mounted: z.boolean(), readOnly: z.boolean(), encryption: z.enum(['native', 'off']), keyLoaded: z.boolean(), historyMode: z.enum(['raw', 'plain', 'empty']), sizeBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), allocatedBytes: bytes, poolFeatures: z.record(poolFeature, poolFeatureState).optional() }),
+  streamRequiredFeatures: z.array(poolFeature).max(128).optional(),
   effectiveIdentity: IdentitySchema,
   sourceSnapshots: z.array(SnapshotSchema).max(100_000),
   destinationSnapshots: z.array(SnapshotSchema).max(100_000),
@@ -89,7 +92,7 @@ export const SyncoidObservationSchema = z.strictObject({
 
 const FindingSchema = z.strictObject({
   severity: z.enum(['info', 'warning', 'blocked']),
-  code: z.enum(['endpoint-mismatch', 'identity-mismatch', 'identity-overprivileged', 'source-unavailable', 'destination-mounted', 'capacity-blocked', 'encryption-mismatch', 'history-mode-mismatch', 'resume-invalid', 'resume-ready', 'common-anchor', 'common-anchor-missing', 'destination-diverged', 'dependency-preserved']),
+  code: z.enum(['endpoint-mismatch', 'identity-mismatch', 'identity-overprivileged', 'source-unavailable', 'destination-mounted', 'capacity-blocked', 'encryption-mismatch', 'history-mode-mismatch', 'stream-feature-incompatible', 'resume-invalid', 'resume-ready', 'common-anchor', 'common-anchor-missing', 'destination-diverged', 'dependency-preserved']),
   subject: id,
   detail: z.string().min(1).max(1_024),
 });
@@ -155,6 +158,19 @@ export function planSyncoidAdmission(policyInput: unknown, observationInput: unk
     if (observed.destination.keyLoaded) findings.push({ severity: 'warning', code: 'encryption-mismatch', subject: observed.destination.dataset, detail: 'raw replica destination does not require a loaded decryption key' });
     if (observed.source.historyMode === 'plain' || observed.destination.historyMode === 'plain') findings.push({ severity: 'blocked', code: 'history-mode-mismatch', subject: observed.destination.dataset, detail: 'raw and non-raw replication histories must never be mixed' });
   } else if (observed.source.historyMode === 'raw' || observed.destination.historyMode === 'raw') findings.push({ severity: 'blocked', code: 'history-mode-mismatch', subject: observed.destination.dataset, detail: 'plain replication cannot continue a raw encrypted history' });
+
+  const { streamRequiredFeatures, destination: { poolFeatures } } = observed;
+  if (!streamRequiredFeatures || !poolFeatures) {
+    findings.push({ severity: 'blocked', code: 'stream-feature-incompatible', subject: observed.destination.dataset, detail: 'stream requirements and receiver pool feature evidence are both required' });
+  } else {
+    const requiredFeatures = new Set(['encryption', 'extensible_dataset', ...streamRequiredFeatures]);
+    const missingFeatures = [...requiredFeatures].filter(feature =>
+      poolFeatures[feature] !== 'enabled' && poolFeatures[feature] !== 'active').sort();
+    if (missingFeatures.length) findings.push({ severity: 'blocked', code: 'stream-feature-incompatible', subject: observed.destination.dataset,
+      detail: `receiver pool features missing or disabled: ${missingFeatures.join(', ').slice(0, 960)}` });
+    if (requiredFeatures.has('embedded_data')) findings.push({ severity: 'blocked', code: 'stream-feature-incompatible', subject: observed.destination.dataset,
+      detail: 'embedded-data streams cannot be received into the required encrypted dataset' });
+  }
 
   const sourceSnapshots = new Set(observed.sourceSnapshots.map(item => item.guid));
   const sourceGuids = new Set([...sourceSnapshots, ...observed.sourceBookmarks.map(item => item.guid)]);

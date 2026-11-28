@@ -168,3 +168,20 @@ and a real source target snapshot in both cases.
 
 - **WHEN** a token without a base GUID is presented for a receiver with existing history
 - **THEN** the planner blocks resumption and preserves receiver contents
+
+### Requirement: Check receiver pool feature compatibility
+
+Before admitting replication, the planner SHALL require evidence of
+the selected send stream's feature requirements and the exact
+receiver pool's feature states. It SHALL require encryption and
+resumable-receive support for an independent replica.
+
+#### Scenario: A required receiver feature is disabled
+
+- **WHEN** a selected stream requires a feature missing or disabled on the receiver
+- **THEN** the planner blocks the transfer and leaves pool feature settings untouched
+
+#### Scenario: Embedded-data stream and encrypted replica
+
+- **WHEN** a selected stream contains embedded blocks and the replica requires native encryption
+- **THEN** the planner blocks the transfer even if the pool exposes the embedded-data feature

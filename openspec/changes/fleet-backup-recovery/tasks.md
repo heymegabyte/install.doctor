@@ -367,3 +367,13 @@ manual review. Cross-pool numeric comparisons are excluded.
   Planner fixtures accept the empty receiver and reject a completed
   history, retained bookmark, or unknown target. Production SSH
   identity and scheduling remain pending.
+
+- [x] Compare stream requirements with observed receiver pool
+  features before admitting a transfer. Supply normalized feature
+  names without the `feature@` prefix. An empty stream feature list
+  means the selected stream was checked and has no extra requirements.
+  Omitted evidence blocks admission. On November 28 a disposable
+  Proxmox pool with large blocks disabled refused a large-block send
+  and accepted the same standard-block stream. The receiver's
+  encrypted, unmounted snapshot had the matching GUID. No production
+  pool feature or scheduled send was changed.

@@ -26,7 +26,9 @@ const policy = {
 const observation = {
   schemaVersion: 1, observationId: 'syncoid-observation-1', evidenceDigest: 'a'.repeat(64), readOnly: true,
   source: { ...endpoint('source'), mounted: true, encryption: 'native', keyLoaded: true, historyMode: 'raw' },
-  destination: { ...endpoint('destination'), mounted: false, readOnly: true, encryption: 'native', keyLoaded: false, historyMode: 'raw', sizeBytes: 10_000, allocatedBytes: 1_000 },
+  destination: { ...endpoint('destination'), mounted: false, readOnly: true, encryption: 'native', keyLoaded: false, historyMode: 'raw', sizeBytes: 10_000, allocatedBytes: 1_000,
+    poolFeatures: { encryption: 'active', extensible_dataset: 'active', large_blocks: 'enabled' } },
+  streamRequiredFeatures: ['large_blocks'],
   effectiveIdentity: identity,
   sourceSnapshots: [{ name: 'rpool/data@s1', guid: 'snap-1', createdTxg: 10 }, { name: 'rpool/data@s2', guid: 'snap-2', createdTxg: 20 }],
   destinationSnapshots: [{ name: 'backup/zen/data@s1', guid: 'snap-1', createdTxg: 10 }],
@@ -224,4 +226,22 @@ test('accepts an initial resume token only for a receiver with empty history', (
   candidate.destinationBookmarks = [];
   candidate.resumeToken.targetGuid = 'unknown';
   assert.equal(planSyncoidAdmission(policy, candidate).transfer.resumeTokenDigest, null);
+});
+
+test('requires bounded stream evidence and enabled receiver features', () => {
+  const candidate = structuredClone(observation);
+  assert.equal(planSyncoidAdmission(policy, candidate).status, 'ready');
+  candidate.destination.poolFeatures.large_blocks = 'disabled';
+  assert.ok(planSyncoidAdmission(policy, candidate).findings.some(item =>
+    item.code === 'stream-feature-incompatible' && item.detail.includes('large_blocks')));
+  candidate.destination.poolFeatures.large_blocks = 'active';
+  delete candidate.destination.poolFeatures.extensible_dataset;
+  assert.equal(planSyncoidAdmission(policy, candidate).status, 'blocked');
+  candidate.destination.poolFeatures.extensible_dataset = 'enabled';
+  delete candidate.streamRequiredFeatures;
+  assert.equal(planSyncoidAdmission(policy, candidate).status, 'blocked');
+  candidate.streamRequiredFeatures = ['embedded_data'];
+  candidate.destination.poolFeatures.embedded_data = 'active';
+  assert.ok(planSyncoidAdmission(policy, candidate).findings.some(item =>
+    item.code === 'stream-feature-incompatible' && item.detail.includes('required encrypted dataset')));
 });
