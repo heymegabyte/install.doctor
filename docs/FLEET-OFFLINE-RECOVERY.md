@@ -27,6 +27,21 @@ belongs only in protected volatile storage on the trusted controller
 or an isolated recovery machine. Keep secret values out of terminal
 output, scripts, command arguments and repository history.
 
+## Required recovery coverage
+
+Maintain a non-secret version 1 coverage manifest with the approved
+recovery record. Its `required` array has one entry per required key
+and backup pair. Each entry contains `kind`, `target`, `generation`
+for the exact native key generation, and `backupGeneration` for the
+exact retained backup. List older key generations while any retained
+recovery point depends on them. Obtain the manifest independently of
+the catalog so omitted catalog entries are detectable.
+
+Use `--require-coverage requirements.json` before encrypting or
+accepting a recovered catalog. The check verifies every declared
+pair is present. The native restore and expected digest comparison
+prove each key can actually unlock its recovery point.
+
 ## Native age workflow
 
 Use age from a verified source. Run inside a private directory on
@@ -40,7 +55,7 @@ umask 077
 age-keygen 2>recipient.log | age -p -o identity.age
 sed -n 's/^Public key: //p' recipient.log > recipient.txt
 test -s recipient.txt
-bash scripts/validate-offline-recovery-catalog.sh < catalog.json
+bash scripts/validate-offline-recovery-catalog.sh --require-coverage requirements.json < catalog.json
 age -R recipient.txt -o catalog.age catalog.json
 ```
 
@@ -57,7 +72,7 @@ approved record, then decrypt to protected volatile storage:
 ```sh
 umask 077
 age -d -i identity.age -o recovered-catalog.json catalog.age
-bash scripts/validate-offline-recovery-catalog.sh < recovered-catalog.json
+bash scripts/validate-offline-recovery-catalog.sh --require-coverage requirements.json < recovered-catalog.json
 ```
 
 Use the native client for each covered key and restore a known artifact

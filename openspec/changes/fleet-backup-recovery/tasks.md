@@ -317,3 +317,17 @@ destination-only snapshots with the receiver-side anchor transaction
 group. If the anchor is represented only by a receiver bookmark, it
 cannot order destination-only snapshots and reports the divergence for
 manual review. Cross-pool numeric comparisons are excluded.
+
+### Required offline catalog coverage
+
+- [x] Validate an independently supplied version 1 coverage manifest
+  against the exact native key generations and backup IDs declared by
+  the recovered catalog. The controller's macOS Bash and jq fixture
+  accepted two key generations and rejected the wrong generation,
+  missing backup, wrong target, duplicate requirement, and unsupported
+  manifest version. A malformed catalog returned a generic error with
+  no synthetic material. Structure-only invocation remains supported.
+- [ ] Exercise native recovery for the production manifest with Infisical
+  and the source host unavailable. On November 28 the trusted
+  controller's explicit local resolver still returned exit 1 for the
+  `encryption-password` reference.
