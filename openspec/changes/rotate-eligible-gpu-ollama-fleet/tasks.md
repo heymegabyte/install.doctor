@@ -196,3 +196,15 @@ remove the newly owned drop-in, reload systemd, and restart Ollama.
   pressure threshold and retained the 4 GiB swap fallback for an
   invalid PSI sample. This threshold gates provisioning. It does
   not establish model sizing or concurrent workload headroom.
+
+- [x] Verify native Apple Silicon inference admission through the
+  enrolled Mac Tunnel. On November 28 the initial two 192-token
+  requests did not both complete within the 48-second canary
+  deadline. The revised, platform-sized canary admitted two 48-token
+  requests in 12.799 and 13.797 seconds, refused the excess request
+  with HTTP 503, and recovered both slots. Native Ollama reported
+  the pinned model at 2,048 context and 100 percent GPU. The macOS
+  memory-pressure tool reported 57 percent system-wide free memory
+  after the run. The installed shared canary matches the candidate.
+  This records the test budget, not a production request limit or
+  proof of hosted multiworker capacity.

@@ -1,0 +1,87 @@
+import { hostname, homedir } from 'node:os';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const origins = new Map([
+  ['legion', 'https://ollama-legion.megabyte.space'],
+  ['omen', 'https://ollama-omen.megabyte.space'],
+  ['macbook-pro', 'https://ollama-macbook.megabyte.space'],
+]);
+const host = hostname().split('.')[0].toLowerCase();
+const tunnel = origins.get(host);
+if (!tunnel || process.getuid?.() === 0 || process.argv.length !== 2) {
+  throw Error('Run as an enrolled Ollama origin user without arguments.');
+}
+const token = (await readFile(join(homedir(), '.config/megabyte/ollama-gateway.token'), 'utf8')).trim();
+if (!token || /\s/.test(token)) throw Error('The enrolled origin credential is unavailable.');
+const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
+const controller = new AbortController();
+const deadline = AbortSignal.any([controller.signal, AbortSignal.timeout(48_000)]);
+const local = 'http://127.0.0.1:11435';
+
+async function admission() {
+  const response = await fetch(local + '/admissionz', {
+    headers, redirect: 'error', signal: AbortSignal.any([deadline, AbortSignal.timeout(3_000)]),
+  });
+  if (![200, 503].includes(response.status)) throw Error('Unexpected admission HTTP ' + response.status);
+  const state = await response.json();
+  if (typeof state.available !== 'boolean' || typeof state.draining !== 'boolean' ||
+      !Number.isInteger(state.inFlight) || state.inFlight < 0 || state.inFlight > 2) {
+    throw Error('Unexpected admission state.');
+  }
+  return state;
+}
+async function waitForSlots(count) {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const state = await admission();
+    if (state.draining) throw Error('The origin entered maintenance during the canary.');
+    if (state.inFlight === count) return state;
+    await sleep(100, undefined, { signal: deadline });
+  }
+  throw Error('Did not observe expected origin admission count ' + count);
+}
+function inference() {
+  return fetch(tunnel + '/api/generate', {
+    method: 'POST', headers, redirect: 'error', signal: deadline,
+    body: JSON.stringify({
+      model: 'qwen2.5:7b-instruct',
+      prompt: 'Write an ordered list of the first 200 positive integers, each on a separate line.',
+      stream: false, keep_alive: '1m', options: { num_ctx: 2048, num_predict: host === 'macbook-pro' ? 48 : 192, temperature: 0 },
+    }),
+  });
+}
+
+const baseline = await admission();
+if (!baseline.available || baseline.draining || baseline.inFlight !== 0) {
+  throw Error('The origin is not ready and idle. Defer the capacity canary.');
+}
+const started = performance.now();
+const requests = Array.from({ length: 2 }, async () => {
+  const response = await inference();
+  if (response.status !== 200) throw Error('Unexpected inference HTTP ' + response.status);
+  const data = await response.json();
+  if (data.done !== true || !Number.isInteger(data.eval_count) || data.eval_count < 1) {
+    throw Error('Inference did not complete with generated tokens.');
+  }
+  return { elapsedMs: Math.round(performance.now() - started), generatedTokens: data.eval_count };
+});
+const completions = Promise.allSettled(requests);
+try {
+  const saturated = await waitForSlots(2);
+  if (saturated.available) throw Error('The origin advertised capacity while both slots were in use.');
+  const extra = await inference();
+  const denial = await extra.json();
+  if (extra.status !== 503 || denial.error !== 'Ollama origin is at capacity') {
+    throw Error('The third request was not rejected by the origin capacity boundary.');
+  }
+  const results = await completions;
+  if (results.some(result => result.status !== 'fulfilled')) throw Error('A canary inference did not complete.');
+  const recovered = await waitForSlots(0);
+  if (!recovered.available) throw Error('The origin did not become ready after both requests finished.');
+  console.log(JSON.stringify({ peakInFlight: 2, excessStatus: 503, recoveredInFlight: 0,
+    requests: results.map(result => result.value) }));
+} finally {
+  controller.abort();
+  await completions;
+}
