@@ -33,3 +33,20 @@ The macOS recipe SHALL preserve a loaded managed Ollama job when its installed c
 #### Scenario: Configuration drift during service
 - **WHEN** the rendered plist differs while the managed job is loaded
 - **THEN** provisioning returns the maintenance-required result and preserves the installed plist and PID
+
+### Requirement: Preserve active Linux inference during provisioning
+The Linux recipe SHALL serialize its systemd changes. It SHALL preserve
+an active service when its managed drop-ins already match, and defer
+managed drift or a pending daemon reload until maintenance.
+
+#### Scenario: Running Linux service already configured
+- **WHEN** the active unit has no pending daemon reload and its managed drop-ins match
+- **THEN** provisioning checks the approved model and preserves the running PID and drop-ins
+
+#### Scenario: Linux drift during service
+- **WHEN** managed drop-ins need changes or systemd reports a pending daemon reload
+- **THEN** the recipe returns a maintenance-required result without changing drop-ins or restarting the active unit
+
+#### Scenario: Linux service stopped for maintenance
+- **WHEN** the unit is stopped and the operator reapplies provisioning
+- **THEN** the recipe installs the needed drop-ins, reloads systemd, and enables and starts the service

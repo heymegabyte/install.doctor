@@ -175,3 +175,14 @@ remove the newly owned drop-in, reload systemd, and restart Ollama.
   returned exit 20 and preserved both PID and installed plist SHA-256.
   A macOS fixture verified fresh activation with a valid plist and refusal to
   activate while a Homebrew job is present.
+
+- [x] Reconcile Linux Ollama without interrupting active inference.
+  At 2026-11-28 21:06 UTC the normal Legion recipe returned zero,
+  found the approved model, and preserved active PID 1871850 and
+  all six drop-in SHA-256 hashes. A disposable Linux fixture ran the
+  privileged reconciliation block against isolated paths and verified
+  active drift refusal, inactive activation order, equivalent reapply,
+  and refusal when systemd reports a pending daemon reload. Omen's
+  normal recipe took its existing swap-pressure skip at 4 GiB.
+  For a changed Linux configuration, drain admission and stop the unit
+  in maintenance before reapplying the hook.

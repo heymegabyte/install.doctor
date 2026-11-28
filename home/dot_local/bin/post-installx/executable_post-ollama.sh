@@ -203,42 +203,16 @@ else
     exit 69
   fi
 
-  $SUDO install -d -m 0755 /etc/systemd/system/ollama.service.d
-  $SUDO bash -c '
-    set -euo pipefail
-    target=/etc/systemd/system/ollama.service.d/70-context-default.conf
-    temporary=$(mktemp "${target}.XXXXXX")
-    trap "rm -f -- \"$temporary\"" EXIT
-    cat >"$temporary"
-    chmod 0644 "$temporary"
-    if ! ln -- "$temporary" "$target" 2>/dev/null; then
-      test -f "$target"
-    fi
-  ' <<'CONTEXT_DEFAULT'
-[Service]
-Environment=OLLAMA_CONTEXT_LENGTH=4096
-CONTEXT_DEFAULT
-  if [ "${INSTALL_DOCTOR_OLLAMA_LOCAL_ONLY:-0}" = "1" ]; then
-    # Match the Legion drop-in so reprovisioning preserves its existing policy.
-    $SUDO bash -c '
-      set -euo pipefail
-      target=/etc/systemd/system/ollama.service.d/60-local-only.conf
-      temporary=$(mktemp "${target}.XXXXXX")
-      trap "rm -f -- \"$temporary\"" EXIT
-      cat >"$temporary"
-      chmod 0644 "$temporary"
-      if ! ln -- "$temporary" "$target" 2>/dev/null; then
-        cmp -s -- "$temporary" "$target" || {
-          printf "ERROR: existing Ollama cloud policy differs from the requested local-only policy.\n" >&2
-          exit 1
-        }
-      fi
-    ' <<'LOCAL_ONLY'
-[Service]
-Environment=OLLAMA_NO_CLOUD=1
-LOCAL_ONLY
-  fi
-  $SUDO tee /etc/systemd/system/ollama.service.d/override.conf >/dev/null <<'EOF'
+  $SUDO bash -s -- "${INSTALL_DOCTOR_OLLAMA_LOCAL_ONLY:-0}" <<'SYSTEMD_RECONCILE'
+set -euo pipefail
+umask 022
+exec 9>/run/install-doctor-ollama.lock
+flock -w 10 9
+
+dropins=/etc/systemd/system/ollama.service.d
+candidate=$(mktemp -d /etc/systemd/system/.install-doctor-ollama.XXXXXX)
+trap 'rm -rf -- "$candidate"' EXIT
+cat >"$candidate/override.conf" <<'SERVICE_OVERRIDE'
 [Service]
 Environment="OLLAMA_HOST=127.0.0.1:11434"
 Environment="CUDA_VISIBLE_DEVICES=0"
@@ -250,10 +224,53 @@ Environment="OLLAMA_FLASH_ATTENTION=1"
 Environment="OLLAMA_KV_CACHE_TYPE=q8_0"
 Restart=always
 RestartSec=5
-EOF
-  $SUDO systemctl daemon-reload
-  $SUDO systemctl enable --now ollama.service
-  $SUDO systemctl restart ollama.service
+SERVICE_OVERRIDE
+pending=()
+if ! cmp -s -- "$candidate/override.conf" "$dropins/override.conf"; then
+  pending+=(override.conf)
+fi
+
+# Preserve the existing per-host context default.
+context=70-context-default.conf
+if [ ! -e "$dropins/$context" ]; then
+  printf '[Service]\nEnvironment=OLLAMA_CONTEXT_LENGTH=4096\n' >"$candidate/$context"
+  pending+=("$context")
+fi
+if [ "$1" = 1 ]; then
+  local_only=60-local-only.conf
+  printf '[Service]\nEnvironment=OLLAMA_NO_CLOUD=1\n' >"$candidate/$local_only"
+  if [ ! -e "$dropins/$local_only" ]; then
+    pending+=("$local_only")
+  elif ! cmp -s -- "$candidate/$local_only" "$dropins/$local_only"; then
+    printf 'Existing Ollama cloud policy differs from the requested local-only policy.\n' >&2
+    exit 20
+  fi
+fi
+
+unit=ollama.service
+state=$(systemctl show -p ActiveState --value "$unit")
+reload=$(systemctl show -p NeedDaemonReload --value "$unit")
+case "$state" in
+  active)
+    if [ "${#pending[@]}" -ne 0 ] || [ "$reload" != no ]; then
+      printf 'Managed Ollama configuration differs. Drain and stop the unit during maintenance before applying this change.\n' >&2
+      exit 20
+    fi
+    ;;
+  inactive|failed)
+    install -d -m 0755 "$dropins"
+    for name in "${pending[@]}"; do
+      mv -fT -- "$candidate/$name" "$dropins/$name"
+    done
+    systemctl daemon-reload
+    systemctl enable --now "$unit"
+    ;;
+  *)
+    printf 'Ollama unit is transitioning or unavailable (%s). Retry after its state settles.\n' "$state" >&2
+    exit 20
+    ;;
+esac
+SYSTEMD_RECONCILE
 fi
 
 # Wait for loopback listener
