@@ -152,3 +152,19 @@ The generated Install Doctor Restic writer SHALL require a readable initialized 
 - **WHEN** an enrolled host provides a full expected Restic repository ID
 - **THEN** the writer reads the authenticated repository configuration and requires an exact ID match before making a backup
 - **AND** an invalid or nonmatching ID fails before backup or retention preview
+
+### Requirement: Resume interrupted initial replication
+
+The Syncoid admission planner SHALL distinguish an initial receive
+token from an incremental token. It SHALL verify the dataset pair
+and a real source target snapshot in both cases.
+
+#### Scenario: Initial receive with no completed history
+
+- **WHEN** the inspected token has no base GUID and the receiver has no snapshot or bookmark history
+- **THEN** the planner admits resumption if the remaining identity, encryption and capacity checks pass
+
+#### Scenario: Initial token disagrees with receiver history
+
+- **WHEN** a token without a base GUID is presented for a receiver with existing history
+- **THEN** the planner blocks resumption and preserves receiver contents

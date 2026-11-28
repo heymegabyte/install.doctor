@@ -357,3 +357,13 @@ manual review. Cross-pool numeric comparisons are excluded.
   receiver remained unmounted. The fixture datasets and ephemeral
   key were removed. Production receiver admission and scheduling
   remain open.
+
+- [x] Verify interrupted initial receive admission. On November 28,
+  Proxmox's disposable AES-256-GCM receiver produced a token with a
+  target GUID and no nonzero base GUID before the first snapshot
+  existed. OpenZFS resumed it and produced the matching snapshot
+  GUID. The token cleared and the receiver stayed unmounted. Use
+  `baseGuid: null` in normalized observations for this initial case.
+  Planner fixtures accept the empty receiver and reject a completed
+  history, retained bookmark, or unknown target. Production SSH
+  identity and scheduling remain pending.

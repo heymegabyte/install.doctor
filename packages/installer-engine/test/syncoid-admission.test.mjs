@@ -200,3 +200,28 @@ test('requires the current receiver base and a real sender target for resume', (
   candidate.sourceBookmarks.push({ name: 'rpool/data#s3', guid: 'snap-3' });
   assert.ok(planSyncoidAdmission(policy, candidate).findings.some(item => item.code === 'resume-invalid'));
 });
+
+test('accepts an initial resume token only for a receiver with empty history', () => {
+  const candidate = structuredClone(observation);
+  candidate.destination.historyMode = 'empty';
+  candidate.destinationSnapshots = [];
+  candidate.destinationBookmarks = [];
+  candidate.resumeToken = { tokenDigest: 'b'.repeat(64), sourceDatasetGuid: policy.source.datasetGuid,
+    destinationDatasetGuid: policy.destination.datasetGuid, baseGuid: null, targetGuid: 'snap-2' };
+  const ready = planSyncoidAdmission(policy, candidate);
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.commonAnchorGuid, null);
+  assert.equal(ready.transfer.resumeTokenDigest, candidate.resumeToken.tokenDigest);
+
+  candidate.destination.historyMode = 'raw';
+  assert.equal(planSyncoidAdmission(policy, candidate).transfer.resumeTokenDigest, null);
+  candidate.destination.historyMode = 'empty';
+  candidate.destinationSnapshots = observation.destinationSnapshots;
+  assert.equal(planSyncoidAdmission(policy, candidate).transfer.resumeTokenDigest, null);
+  candidate.destinationSnapshots = [];
+  candidate.destinationBookmarks = observation.destinationBookmarks;
+  assert.equal(planSyncoidAdmission(policy, candidate).transfer.resumeTokenDigest, null);
+  candidate.destinationBookmarks = [];
+  candidate.resumeToken.targetGuid = 'unknown';
+  assert.equal(planSyncoidAdmission(policy, candidate).transfer.resumeTokenDigest, null);
+});

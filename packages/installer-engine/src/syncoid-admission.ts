@@ -71,7 +71,7 @@ export const SyncoidObservationSchema = z.strictObject({
   sourceBookmarks: z.array(BookmarkSchema).max(100_000),
   destinationBookmarks: z.array(BookmarkSchema).max(100_000),
   holds: z.array(z.strictObject({ snapshotGuid: id, tags: z.array(id).min(1).max(100) })).max(100_000),
-  resumeToken: z.nullable(z.strictObject({ tokenDigest: digest, sourceDatasetGuid: id, destinationDatasetGuid: id, baseGuid: id, targetGuid: id })),
+  resumeToken: z.nullable(z.strictObject({ tokenDigest: digest, sourceDatasetGuid: id, destinationDatasetGuid: id, baseGuid: id.nullable(), targetGuid: id })),
 }).superRefine((value, context) => {
   for (const field of ['sourceSnapshots', 'destinationSnapshots'] as const) {
     const items = value[field];
@@ -177,9 +177,12 @@ export function planSyncoidAdmission(policyInput: unknown, observationInput: unk
   let resumeTokenDigest: string | null = null;
   if (observed.resumeToken) {
     const token = observed.resumeToken;
+    const baseMatches = token.baseGuid === null
+      ? observed.destination.historyMode === 'empty' && observed.destinationSnapshots.length === 0 &&
+        observed.destinationBookmarks.length === 0
+      : receiverBaseCurrent && token.baseGuid === commonAnchorGuid && token.baseGuid !== token.targetGuid;
     if (token.sourceDatasetGuid !== policy.source.datasetGuid || token.destinationDatasetGuid !== policy.destination.datasetGuid ||
-        !receiverBaseCurrent || token.baseGuid !== commonAnchorGuid || token.baseGuid === token.targetGuid ||
-        !sourceSnapshots.has(token.targetGuid)) findings.push({ severity: 'blocked', code: 'resume-invalid', subject: policy.destination.dataset, detail: 'resume token must match this dataset pair, the current receiver base, and a distinct sender snapshot' });
+        !baseMatches || !sourceSnapshots.has(token.targetGuid)) findings.push({ severity: 'blocked', code: 'resume-invalid', subject: policy.destination.dataset, detail: 'resume token must match this dataset pair, the current receiver base or empty initial history, and a distinct sender snapshot' });
     else {
       resumeTokenDigest = token.tokenDigest;
       findings.push({ severity: 'info', code: 'resume-ready', subject: policy.destination.dataset, detail: 'validated resumable receive token is preferred over starting another transfer' });
