@@ -987,8 +987,7 @@ for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
 done
 
 # 4. npm / pnpm / yarn / bun (both ~/.npmrc and XDG ~/.config/npm/npmrc).
-#    `store-dir` is NOT written to .npmrc (npm 11+ emits `npm warn Unknown user config "store-dir"`);
-#    it is written to ~/.config/pnpm/rc instead.
+#    Keep the pnpm-only store setting in pnpm's own configuration.
 for npmrc_target in "$HOME/.npmrc" "$HOME/.config/npm/npmrc"; do
   backup_if_exists "$npmrc_target"
   touch "$npmrc_target"
@@ -1003,9 +1002,18 @@ fs.writeFileSync(file, filtered.join("\n") + "\n");
 ' "$npmrc_target" "${LOCAL_PROXY_BASE}/repository/npm-group/" "${CACHE_ROOT}/packages/npm" || log_warn "npmrc update skipped for $npmrc_target"
 done
 
-# pnpm store-dir lives in ~/.config/pnpm/rc (keeps it out of .npmrc so npm 11+ does not warn)
-backup_if_exists "$HOME/.config/pnpm/rc"
-"$NODE_BIN" -e '
+pnpm_version=$(pnpm --version 2>/dev/null || true)
+if [[ "$pnpm_version" =~ ^([0-9]+)\. ]] && (( BASH_REMATCH[1] >= 12 )); then
+  if pnpm_config=$(pnpm config get globalconfig) && [[ "$pnpm_config" == /* ]]; then
+    backup_if_exists "$pnpm_config"
+    pnpm config set --global storeDir "${CACHE_ROOT}/packages/pnpm" ||
+      log_warn "pnpm global storeDir update failed"
+  else
+    log_warn "unable to resolve the pnpm global config path"
+  fi
+else
+  backup_if_exists "$HOME/.config/pnpm/rc"
+  "$NODE_BIN" -e '
 const fs = require("node:fs");
 const [file, store] = process.argv.slice(1);
 let lines = [];
@@ -1014,6 +1022,7 @@ const filtered = lines.filter((l) => l && !/^store-dir=/.test(l));
 filtered.push("store-dir=" + store);
 fs.writeFileSync(file, filtered.join("\n") + "\n");
 ' "$HOME/.config/pnpm/rc" "${CACHE_ROOT}/packages/pnpm" || log_warn "pnpm rc update skipped"
+fi
 
 backup_if_exists "$HOME/.bunfig.toml"
 cat <<EOF > "$HOME/.bunfig.toml"
