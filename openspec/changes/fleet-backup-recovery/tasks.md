@@ -525,3 +525,23 @@ manual review. Cross-pool numeric comparisons are excluded.
   incremental stream using only a sender bookmark for the base.
   The receiver token cleared and the snapshot GUID matched. The
   disposable datasets were removed and both pools remained healthy.
+
+### Proxmox TRIM rollout, November 29
+
+Install Doctor revision `c14a44b5` checks discard capability before
+reconciling auto-TRIM and weekly TRIM. Fixtures covered NVMe,
+rotational, mixed, denied Samsung SM951, unknown device, and unavailable
+topology. The live node classified `kasm`, `optane`, and `rpool` as
+supported and `storage` as unsupported. Both storage leaves reported
+zero discard capability.
+
+The receiver disabled the unsupported weekly TRIM timer and verified
+the storage scrub timer was still active. The scoped source patch was
+applied to the installed helper with the local mail, SMART and PBS
+differences preserved. Installed SHA-256 is
+`fdf33e3f1f2e1e931aa9db667c2d105b281448856f88e7b858727ab7f6da9905`.
+Two live runs of the TRIM reconciliation branch left all four pools
+and their timers in the expected state. The broader helper was not
+run. Its prior executable is saved as
+`/usr/local/bin/fleet-proxmox-pbs-converge.rollback-c14a44b5`.
+The fleet-wide scheduler and canary tasks remain open.
