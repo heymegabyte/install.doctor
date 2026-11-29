@@ -422,3 +422,17 @@ manual review. Cross-pool numeric comparisons are excluded.
   receiver restored both encrypted SQLite copies and the proxy
   archive, passed database integrity, and matched the source proxy
   digest. This was a manual start of the installed service.
+
+### PBS data-key separation
+
+- [x] Measure active PBS key generations on both reachable workstations.
+  On November 29 UTC, Legion and Omen reported the same full native key
+  fingerprint, with private tmpfs cleanup on both. See the
+  [offline recovery runbook](../../../docs/FLEET-OFFLINE-RECOVERY.md#shared-active-pbs-encryption-key-november-29).
+- [ ] Restore authoritative PBS connectivity and map protected historical
+  generations to verified native key fingerprints.
+- [ ] Preserve historical material in the offline package and verify it
+  with the controller's approved `encryption-password` reference.
+- [ ] Issue distinct scoped host credentials and PBS data keys, test
+  correct-key and wrong-key recovery with both host identities, then
+  activate new captures per host without changing historical backups.

@@ -129,3 +129,30 @@ production single-password package. Recheck that reference with
 Then prove native historical recovery with the approved package and
 ordinary secret services unavailable. No secret contents were read
 during the file presence checks.
+
+### Shared active PBS encryption key, November 29
+
+Legion and Omen independently resolved their enrolled
+`PBS_ENCRYPTION_KEY` reference and ran native
+`proxmox-backup-client key show` in private tmpfs. Both returned
+the same complete fingerprint:
+
+`b9:f6:86:7c:47:8f:8a:6b:c4:9e:d8:a4:14:5b:4b:2a:99:6e:44:16:c4:cc:9f:fd:5b:18:ed:fc:18:15:00:00`
+
+Only the fingerprint left either host. This identifies shared
+active PBS key material across the two enrollments, regardless of
+how their secret references or transport identities are named.
+The observation does not associate every historical generation
+with this fingerprint.
+
+Preserve the shared key under the trusted recovery authority and
+pair it with each historical generation confirmed by a native
+restore. Provision distinct PBS data keys and scoped transport
+identities for new host writes only after the exact retained
+historical baseline is recoverable independently. Exercise the
+successor in a separate host-scoped canary group, confirm the new
+fingerprint at capture and restore, deny cross-host access, and
+verify the protected older generation remains readable. A
+passphrase change alone does not separate the data keys.
+
+[Proxmox client encryption and recovery](https://pbs.proxmox.com/docs/backup-client.html#encryption)
