@@ -107,7 +107,11 @@ EOF
   if [ "$MODE" = "--apply" ]; then
     for pool in rpool storage kasm optane; do
       zpool list "$pool" >/dev/null 2>&1 || continue
-      systemctl enable --now "zfs-scrub-weekly@${pool}.timer" 2>/dev/null || true
+      if systemctl enable --now "zfs-scrub-weekly@$pool.timer" &&
+         systemctl is-active --quiet "zfs-scrub-weekly@$pool.timer" &&
+         systemctl is-enabled --quiet "zfs-scrub-monthly@$pool.timer"; then
+        systemctl disable --now "zfs-scrub-monthly@$pool.timer"
+      fi
       case "$(pool_trim_capability "$pool")" in
         supported)
           if [ "$pool" != storage ]; then

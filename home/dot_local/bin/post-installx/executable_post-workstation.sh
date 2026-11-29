@@ -2788,7 +2788,8 @@ EOF
 
   # Monthly zpool scrub timers
   for pool in rpool bpool; do
-    if zpool list "$pool" >/dev/null 2>&1; then
+    if zpool list "$pool" >/dev/null 2>&1 &&
+       ! systemctl is-enabled --quiet "zfs-scrub-weekly@$pool.timer"; then
       run_root systemctl enable --now "zfs-scrub-monthly@${pool}.timer" >/dev/null 2>&1 || true
     fi
   done
