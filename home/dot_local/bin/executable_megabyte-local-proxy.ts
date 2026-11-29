@@ -134,7 +134,21 @@ const FORWARDED_CLIENT_HEADERS: readonly string[] = [
 function resolveConfiguration(): ProxyConfiguration {
   const host = process.env.MEGABYTE_LOCAL_PROXY_HOST ?? "127.0.0.1";
   const port = Number.parseInt(process.env.MEGABYTE_LOCAL_PROXY_PORT ?? "4880", 10) || 4880;
-  const nexusBaseUrl = (process.env.MEGABYTE_NEXUS_URL ?? "https://nexus.megabyte.space").replace(/\/+$/, "");
+  if (host !== "127.0.0.1" && host !== "::1") {
+    throw new Error("The package proxy must bind a literal loopback address.");
+  }
+  let nexus: URL;
+  try {
+    nexus = new URL(process.env.MEGABYTE_NEXUS_URL ?? "https://nexus.megabyte.space");
+  } catch {
+    throw new Error("Nexus requires a valid origin URL.");
+  }
+  const localNexus = nexus.hostname === "127.0.0.1" || nexus.hostname === "[::1]";
+  if (nexus.username || nexus.password || nexus.pathname !== "/" || nexus.search || nexus.hash ||
+      !(nexus.protocol === "https:" || (nexus.protocol === "http:" && localNexus))) {
+    throw new Error("Nexus requires a credential-free HTTPS origin or an HTTP loopback origin.");
+  }
+  const nexusBaseUrl = nexus.origin;
   const baseCacheRoot = process.env.MEGABYTE_CACHE_ROOT ?? join(homedir(), ".cache", "megabyte");
   const cacheRootDir = join(baseCacheRoot, "local-proxy");
   const metadataFreshTtlSeconds =
@@ -148,7 +162,7 @@ function resolveConfiguration(): ProxyConfiguration {
   return {
     host,
     port,
-    localBaseUrl: `http://${host}:${port}`,
+    localBaseUrl: `http://${host === "::1" ? "[::1]" : host}:${port}`,
     nexusBaseUrl,
     cacheRootDir,
     blobsDir: join(cacheRootDir, "blobs"),
@@ -428,6 +442,7 @@ async function handlePrivateNpm(
   res: ServerResponse,
   headOnly: boolean,
 ): Promise<void> {
+  res.setHeader("Cache-Control", "no-store");
   const authorization = req.headers.authorization;
   if (!authorization) {
     sendBufferResponse(res, 401, "text/plain", Buffer.from("Private npm credentials required\n"), "PRIVATE-NEXUS", headOnly);
@@ -438,6 +453,7 @@ async function handlePrivateNpm(
     const target = new URL(CONFIG.nexusBaseUrl + "/repository/npm-hosted/" + relativePath);
     const headers = { authorization, accept: req.headers.accept ?? "application/json", ...nexusNpmAccessHeaders(target) };
     const remote = await fetch(target, {
+      method: headOnly ? "HEAD" : "GET",
       headers,
       redirect: "error",
       signal: AbortSignal.timeout(CONFIG.upstreamTimeoutMs),
@@ -446,6 +462,19 @@ async function handlePrivateNpm(
     if (remote.ok && isNpmHtml("npm-hosted", contentType)) {
       await remote.body?.cancel();
       throw new Error("Unexpected HTML from private npm origin");
+    }
+    const challenge = remote.headers.get("www-authenticate");
+    if (remote.status === 401 && challenge) res.setHeader("WWW-Authenticate", challenge);
+    if (headOnly) {
+      const length = remote.headers.get("content-length");
+      res.writeHead(remote.status, {
+        "Content-Type": contentType,
+        "X-Megabyte-Cache": "PRIVATE-NEXUS",
+        Connection: "close",
+        ...(!/json/i.test(contentType) && length && /^[0-9]+$/.test(length) ? { "Content-Length": length } : {}),
+      });
+      res.end();
+      return;
     }
     const payload = Buffer.from(await remote.arrayBuffer());
     const body = remote.ok && /json/i.test(contentType) ? rewritePrivateNpmMetadata(payload) : payload;

@@ -131,6 +131,25 @@ describe("Workstation TypeScript Daemons", () => {
     assert.match(metricsText, /megabyte_local_proxy_requests_total\{result="HIT-LOCAL-CARGO-CONFIG"\} 1/);
   });
 
+  it("rejects non-loopback listeners and unsafe Nexus origins before startup", () => {
+    const cases = [
+      { MEGABYTE_LOCAL_PROXY_HOST: "0.0.0.0" },
+      { MEGABYTE_NEXUS_URL: "http://example.invalid" },
+      { MEGABYTE_NEXUS_URL: "https://fixture-user:fixture-password@example.invalid" },
+      { MEGABYTE_NEXUS_URL: "https://example.invalid/repository" },
+    ];
+    for (const configuration of cases) {
+      const result = spawnSync(NODE_BIN, ["--experimental-strip-types", LOCAL_PROXY_PATH], {
+        env: { ...process.env, MEGABYTE_LOCAL_PROXY_HOST: "127.0.0.1", MEGABYTE_NEXUS_URL: "https://nexus.megabyte.space", ...configuration },
+        encoding: "utf8",
+        timeout: 5_000,
+      });
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /literal loopback address|credential-free HTTPS origin/);
+      assert.doesNotMatch(result.stderr, /fixture-password/);
+    }
+  });
+
   it("routes exact private npm names before shared cache and rejects public fallback", async () => {
     const [port, originPort] = await Promise.all([allocateRandomPort(), allocateRandomPort()]);
     const cacheDir = mkdtempSync(join(tmpdir(), "mb-private-npm-"));
@@ -144,6 +163,7 @@ describe("Workstation TypeScript Daemons", () => {
     let status = 403;
     let publicHits = 0;
     let hostedHits = 0;
+    let hostedHeadHits = 0;
     const upstream = createServer((req, res) => {
       if (req.url?.startsWith("/public/")) {
         assert.equal(req.headers["cf-access-client-id"], undefined);
@@ -162,6 +182,12 @@ describe("Workstation TypeScript Daemons", () => {
       assert.equal(req.headers.authorization, "Bearer fixture-token");
       assert.equal(req.headers["cf-access-client-id"], "fixture-edge-id");
       assert.equal(req.headers["cf-access-client-secret"], "fixture-edge-secret");
+      if (req.method === "HEAD") {
+        hostedHeadHits++;
+        assert.equal(req.url, "/repository/npm-hosted/reserved-fixture/-/fixture.tgz");
+        res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": "42" }).end();
+        return;
+      }
       if (status === 204) {
         res.writeHead(200, { "Content-Type": "text/html" }).end("<html>Access login</html>");
         return;
@@ -217,9 +243,16 @@ describe("Workstation TypeScript Daemons", () => {
     status = 204;
     assert.equal((await fetch(path, { headers })).status, 502);
     assert.equal(publicHits, 1);
+    const head = await fetch(base + "/repository/npm-hosted/reserved-fixture/-/fixture.tgz", { method: "HEAD", headers });
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get("content-length"), "42");
+    assert.equal(head.headers.get("cache-control"), "no-store");
+    assert.equal(await head.text(), "");
+    assert.equal(hostedHeadHits, 1);
+    assert.equal(publicHits, 1);
     rmSync(secret);
     assert.equal((await fetch(path, { headers })).status, 502);
-    assert.equal(hostedHits, 6);
+    assert.equal(hostedHits, 7);
     assert.equal(readFileSync(join(shard, digest + ".body.json"), "utf8"), "shared cache sentinel");
   });
 
