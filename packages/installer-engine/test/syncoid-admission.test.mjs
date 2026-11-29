@@ -70,6 +70,37 @@ test('validates and prefers a dataset-bound resume token', () => {
   assert.ok(planSyncoidAdmission(policy, input).findings.some(item => item.code === 'resume-invalid'));
 });
 
+test('requires forward sender order for incremental resume', () => {
+  const input = structuredClone(observation);
+  const base = input.sourceSnapshots[0];
+  const target = input.sourceSnapshots[1];
+  input.resumeToken = {
+    tokenDigest: 'b'.repeat(64), sourceDatasetGuid: policy.source.datasetGuid,
+    destinationDatasetGuid: policy.destination.datasetGuid, baseGuid: base.guid, targetGuid: target.guid,
+  };
+
+  /** @param {boolean} expected */
+  const check = (expected) => {
+    const result = planSyncoidAdmission(policy, input);
+    assert.equal(result.transfer.resumeTokenDigest, expected ? input.resumeToken.tokenDigest : null);
+    assert.equal(result.status, expected ? 'ready' : 'blocked');
+  };
+
+  const originalTargetTxg = target.createdTxg;
+  target.createdTxg = base.createdTxg - 1;
+  check(false);
+  target.createdTxg = base.createdTxg;
+  check(false);
+  target.createdTxg = originalTargetTxg;
+  check(true);
+
+  input.sourceSnapshots = [target];
+  check(false);
+  const orderedBookmark = { ...input.sourceBookmarks[0], createdTxg: base.createdTxg };
+  input.sourceBookmarks = [orderedBookmark];
+  check(true);
+});
+
 test('fails closed on destination identity drift, excess authority, capacity, and mounted replicas', () => {
   const input = structuredClone(observation);
   input.destination.hostKeyFingerprint = `SHA256:${'C'.repeat(43)}`;

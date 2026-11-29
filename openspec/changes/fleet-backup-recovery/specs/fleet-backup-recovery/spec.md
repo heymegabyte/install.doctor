@@ -185,3 +185,14 @@ resumable-receive support for an independent replica.
 
 - **WHEN** a selected stream contains embedded blocks and the replica requires native encryption
 - **THEN** the planner blocks the transfer even if the pool exposes the embedded-data feature
+
+### Requirement: Verify forward sender order for incremental resume
+
+The Syncoid admission planner SHALL verify that the exact sender
+target snapshot has a greater sender-local creation transaction group
+than its current base snapshot or bookmark.
+
+#### Scenario: Sender order is missing, equal, or reversed
+
+- **WHEN** the base has no sender creation-order evidence or the target transaction group is at or before the base
+- **THEN** the planner blocks resumption and withholds the token from the transfer plan

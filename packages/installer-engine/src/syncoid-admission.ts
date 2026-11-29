@@ -35,7 +35,11 @@ const SnapshotSchema = z.strictObject({
   createdTxg: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 });
 
-const BookmarkSchema = z.strictObject({ name: id, guid: id });
+const BookmarkSchema = z.strictObject({
+  name: id,
+  guid: id,
+  createdTxg: SnapshotSchema.shape.createdTxg.optional(),
+});
 
 export const SyncoidPolicySchema = z.strictObject({
   schemaVersion: VERSION,
@@ -172,8 +176,8 @@ export function planSyncoidAdmission(policyInput: unknown, observationInput: unk
       detail: 'embedded-data streams cannot be received into the required encrypted dataset' });
   }
 
-  const sourceSnapshots = new Set(observed.sourceSnapshots.map(item => item.guid));
-  const sourceGuids = new Set([...sourceSnapshots, ...observed.sourceBookmarks.map(item => item.guid)]);
+  const sourceSnapshots = new Map(observed.sourceSnapshots.map(item => [item.guid, item]));
+  const sourceGuids = new Set([...sourceSnapshots.keys(), ...observed.sourceBookmarks.map(item => item.guid)]);
   // OpenZFS accepts a bookmark on the sender only. Order anchors by receiver-local TXG.
   const anchor = observed.destinationSnapshots.filter(snapshot => sourceGuids.has(snapshot.guid))
     .sort((a, b) => b.createdTxg - a.createdTxg || a.guid.localeCompare(b.guid))[0];
@@ -193,12 +197,17 @@ export function planSyncoidAdmission(policyInput: unknown, observationInput: unk
   let resumeTokenDigest: string | null = null;
   if (observed.resumeToken) {
     const token = observed.resumeToken;
+    const target = sourceSnapshots.get(token.targetGuid);
+    const baseTxg = token.baseGuid === null ? undefined :
+      sourceSnapshots.get(token.baseGuid)?.createdTxg ??
+      observed.sourceBookmarks.find(bookmark => bookmark.guid === token.baseGuid)?.createdTxg;
     const baseMatches = token.baseGuid === null
       ? observed.destination.historyMode === 'empty' && observed.destinationSnapshots.length === 0 &&
         observed.destinationBookmarks.length === 0
-      : receiverBaseCurrent && token.baseGuid === commonAnchorGuid && token.baseGuid !== token.targetGuid;
+      : receiverBaseCurrent && token.baseGuid === commonAnchorGuid && target !== undefined &&
+        baseTxg !== undefined && target.createdTxg > baseTxg;
     if (token.sourceDatasetGuid !== policy.source.datasetGuid || token.destinationDatasetGuid !== policy.destination.datasetGuid ||
-        !baseMatches || !sourceSnapshots.has(token.targetGuid)) findings.push({ severity: 'blocked', code: 'resume-invalid', subject: policy.destination.dataset, detail: 'resume token must match this dataset pair, the current receiver base or empty initial history, and a distinct sender snapshot' });
+        !baseMatches || !target) findings.push({ severity: 'blocked', code: 'resume-invalid', subject: policy.destination.dataset, detail: 'resume token must match this dataset pair and target an existing sender snapshot newer than the current base, or use empty initial receiver history' });
     else {
       resumeTokenDigest = token.tokenDigest;
       findings.push({ severity: 'info', code: 'resume-ready', subject: policy.destination.dataset, detail: 'validated resumable receive token is preferred over starting another transfer' });

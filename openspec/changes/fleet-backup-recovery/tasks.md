@@ -512,3 +512,9 @@ manual review. Cross-pool numeric comparisons are excluded.
   rejected an incorrect key and mismatched metadata, left the key
   unloaded after preflight, then restored a matching file with the
   explicit native recovery procedure. No production key was used.
+
+- [x] Require sender-local creation order for incremental resume.
+  The planner withheld the resume digest for reversed, tied, and
+  missing bookmark order. A newer sender snapshot passed with both
+  snapshot and bookmark base evidence. The 13 admission tests passed.
+  Production receiver enrollment remains gated on offline custody.
