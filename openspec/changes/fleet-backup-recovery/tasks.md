@@ -630,3 +630,20 @@ the latest completed scrub, not the date a timer was reconfigured.
   with its key unloaded and both `mounted=no` and `readonly=on`.
   The receiver can therefore collect this metadata without
   mounting or unlocking that replica.
+
+- [x] Collect the receiver-head sample with
+  `scripts/read-syncoid-receiver-head.sh DATASET DATASET_GUID SNAPSHOT SNAPSHOT_GUID`.
+  The probe checks the dataset and snapshot GUIDs and reads the
+  unmounted read-only state and written bytes twice. Use the
+  resulting object as `destination.anchorWrites` in the admission
+  observation. Run under the receiver's existing read authority
+  while replication holds the receiver's writer exclusion.
+
+  On November 29 the exact probe rejected a mounted encrypted
+  dataset and a wrong anchor GUID. The unmounted read-only dataset
+  returned zero bytes with its key unloaded. A change after the
+  snapshot returned 89,088 bytes without creating a new snapshot.
+  Scratch storage and its temporary key were removed. The full
+  installer-engine suite on `974e33a3` completed with 650 passing,
+  nine platform skips, and zero failures. The receiver probe has
+  not been enrolled in a production replication job.
