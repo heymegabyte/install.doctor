@@ -660,3 +660,13 @@ the latest completed scrub, not the date a timer was reconfigured.
   existing pools reported healthy. No persistent identities or
   scheduler entries were created. Removal of the matching executable
   rolls back this additive deployment.
+
+- [x] Verify an offline native key against a quarantined ZFS receive
+  without changing the retained catalog identity. On November 29 a
+  disposable Proxmox AES-256-GCM raw receive used a different
+  encryption-root path. The verifier accepted the exact original
+  catalog root with the received GUID and accepted the legacy
+  same-name catalog form. It refused a different original root and
+  the wrong snapshot GUID. The receiver stayed locked and
+  unmounted, and the scratch pool and keys were removed. Legion's
+  genuine archive remains gated on authorized offline key custody.

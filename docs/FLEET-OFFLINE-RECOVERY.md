@@ -215,6 +215,18 @@ snapshot without loading or mounting it:
 bash scripts/verify-offline-zfs-recovery-key.sh "$encryption_root" "$snapshot" "$snapshot_guid" "$key_generation" < recovered-catalog.json
 ```
 
+If the isolated receiver uses a different dataset name, pass the
+original root from the authenticated recovery record as the final
+argument. Keep the snapshot suffix and any descendant dataset
+suffix unchanged. The verifier uses the original name for the
+catalog lookup and checks the received snapshot's native GUID.
+
+```sh
+bash scripts/verify-offline-zfs-recovery-key.sh \
+  "$received_root" "$received_snapshot" "$snapshot_guid" \
+  "$key_generation" "$original_catalog_root" < recovered-catalog.json
+```
+
 The verifier uses temporary key material only under tmpfs and
 `zfs load-key -n`. The fixture on enrolled Proxmox operated in
 private network and mount namespaces. It unloaded an AES-256-GCM
