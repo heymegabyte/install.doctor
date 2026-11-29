@@ -249,3 +249,11 @@ No origin restart or gateway registration was required for adoption.
   HTTP 403 and the disposable catalog stayed byte-identical. The
   approved model added one route and zero on reapply. No hosted
   gateway configuration was changed.
+
+- [x] Reconcile the Linux kernel loopback policy when local-only Ollama
+  is explicitly selected. On November 29 the live Linux reconciliation
+  passed against Legion's existing active filter. It refused to modify
+  Omen's active service with pending policy and left its PID and drop-in
+  state intact. On a newly started service the hook verifies ingress and
+  egress before enabling it and stops it if verification fails.
+  macOS and cloud-allowed policies have no kernel-filter change here.

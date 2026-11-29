@@ -41,6 +41,7 @@ Optional runtimes and integrations are lazy by default. Selecting software does 
 | Variable | Default | Effect when set to `1` |
 |---|---:|---|
 | `INSTALL_DOCTOR_OLLAMA` | `0` | Configure the loopback Ollama service and pull the approved model on a capable host. |
+| `INSTALL_DOCTOR_OLLAMA_LOCAL_ONLY` | `0` | Disables Ollama cloud features on a selected host. On Linux, adds loopback-only native IP filtering and checks both kernel attachments with bpftool and jq. |
 | `INSTALL_DOCTOR_LITELLM_ENROLL` | `0` | Verify the managed Ollama origin on an already-enrolled host. Fleet registration runs on the authorized controller. |
 | `INSTALL_DOCTOR_CUA_DRIVER` | `0` | Install the pinned Cua Driver runtime if absent and configure native user startup on an active local desktop owned by the provisioning user. Use the hook's `--check-session` for a read-only applicability check. Register desktop tools and skills separately in explicitly authorized agent harnesses. |
 | `INSTALL_DOCTOR_KASMVNC` | `0` | Configure and optionally start the loopback KasmVNC desktop bridge. |

@@ -265,6 +265,39 @@ if [ "$1" = 1 ]; then
 fi
 
 unit=ollama.service
+if [ "$1" = 1 ]; then
+  command -v bpftool >/dev/null && command -v jq >/dev/null || {
+    printf 'Local-only Ollama requires bpftool and jq to verify kernel IP filtering.\n' >&2
+    exit 20
+  }
+  network=97-loopback-network.conf
+  printf '[Service]\nIPAddressDeny=any\nIPAddressAllow=localhost\n' >"$candidate/$network"
+  if [ ! -e "$dropins/$network" ] && [ ! -L "$dropins/$network" ]; then
+    pending+=("$network")
+  elif [ -L "$dropins/$network" ] || ! cmp -s -- "$candidate/$network" "$dropins/$network"; then
+    printf 'Existing Ollama IP policy differs from the requested loopback-only policy.\n' >&2
+    exit 20
+  fi
+fi
+
+verify_loopback_filter() {
+  local allow deny group
+  allow=$(systemctl show -p IPAddressAllow --value "$unit") || return 1
+  deny=$(systemctl show -p IPAddressDeny --value "$unit") || return 1
+  group=$(systemctl show -p ControlGroup --value "$unit") || return 1
+  case "$allow" in
+    '127.0.0.0/8 ::1/128'|'::1/128 127.0.0.0/8') ;;
+    *) return 1 ;;
+  esac
+  case "$deny" in
+    '0.0.0.0/0 ::/0'|'::/0 0.0.0.0/0') ;;
+    *) return 1 ;;
+  esac
+  [[ "$group" =~ ^/[a-zA-Z0-9_.@/-]+/ollama\.service$ && "$group" != *..* ]] || return 1
+  bpftool -j cgroup show "/sys/fs/cgroup$group" |
+    jq -e 'any(.[]; .attach_type == "cgroup_inet_ingress" and .name == "sd_fw_ingress") and
+           any(.[]; .attach_type == "cgroup_inet_egress" and .name == "sd_fw_egress")' >/dev/null
+}
 state=$(systemctl show -p ActiveState --value "$unit")
 reload=$(systemctl show -p NeedDaemonReload --value "$unit")
 case "$state" in
@@ -280,13 +313,26 @@ case "$state" in
       mv -fT -- "$candidate/$name" "$dropins/$name"
     done
     systemctl daemon-reload
-    systemctl enable --now "$unit"
+    if [ "$1" = 1 ]; then
+      systemctl start "$unit"
+    else
+      systemctl enable --now "$unit"
+    fi
     ;;
   *)
     printf 'Ollama unit is transitioning or unavailable (%s). Retry after its state settles.\n' "$state" >&2
     exit 20
     ;;
 esac
+
+if [ "$1" = 1 ] && ! verify_loopback_filter; then
+  printf 'Local-only Ollama kernel IP filtering could not be verified.\n' >&2
+  if [ "$state" != active ]; then systemctl stop "$unit"; fi
+  exit 20
+fi
+if [ "$1" = 1 ] && [ "$state" != active ]; then
+  systemctl enable "$unit"
+fi
 SYSTEMD_RECONCILE
 fi
 
