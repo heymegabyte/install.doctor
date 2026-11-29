@@ -413,7 +413,7 @@ manual review. Cross-pool numeric comparisons are excluded.
   November 29 UTC, Omen returned the exact current snapshot and
   rejected wrong dataset and parent-traversal inputs. No upload or
   snapshot creation is performed by the helper.
-- [ ] Adopt the shared helper in the Omen scheduled writer and verify
+- [x] Adopt the shared helper in the Omen scheduled writer and verify
   a completed service run with the deployed revision.
   Omen revision `5f6730a` installed the shared helper and passed
   the private-namespace source preflight. On November 29 UTC,
