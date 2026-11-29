@@ -9,6 +9,38 @@ log() {
   printf '[fleet-proxmox-pbs-converge] %s\n' "$*"
 }
 
+pool_trim_capability() {
+  local pool=$1 topology device models discard found=0 supported=0 unknown=0
+  if ! topology=$(LC_ALL=C zpool status -P "$pool" 2>/dev/null); then
+    printf 'unknown\n'
+    return
+  fi
+  while IFS= read -r device; do
+    found=1
+    if ! models=$(lsblk -snro MODEL "$device" 2>/dev/null); then
+      unknown=1
+      continue
+    fi
+    if grep -qi 'MZHPV512HDGL' <<< "$models"; then
+      printf 'unsupported\n'
+      return
+    fi
+    discard=$(lsblk -bdnr -o DISC-MAX "$device" 2>/dev/null) || discard=
+    case "$discard" in
+      ''|*[!0-9]*) unknown=1 ;;
+      0) ;;
+      *) supported=1 ;;
+    esac
+  done < <(awk '$1 ~ /^\/dev\// {print $1}' <<< "$topology")
+  if (( ! found || unknown )); then
+    printf 'unknown\n'
+  elif (( supported )); then
+    printf 'supported\n'
+  else
+    printf 'unsupported\n'
+  fi
+}
+
 # 1. Proxmox VE 9.2 ZFS Pool, Kernel, VM & Snapshot Reconciliation (#91-#100, #106, #120)
 if command -v pveversion >/dev/null 2>&1 && command -v zfs >/dev/null 2>&1; then
   log "Converging Proxmox VE 9.2 ZFS pools, kernel pin, VM ballooning, and Sanoid/cv4pve retention..."
@@ -20,12 +52,6 @@ if command -v pveversion >/dev/null 2>&1 && command -v zfs >/dev/null 2>&1; then
     zfs set quota=128G rpool/ROOT/pve-1
   fi
 
-  # #94 & #106: Enable autotrim on NVMe/SSD pools (kasm, rpool, optane) and set zstd-fast-3 + atime=off + xattr=sa
-  for pool in rpool kasm optane; do
-    if zpool list "$pool" >/dev/null 2>&1 && [ "$MODE" = "--apply" ]; then
-      zpool set autotrim=on "$pool" 2>/dev/null || true
-    fi
-  done
   for ds in rpool storage kasm optane; do
     if zfs list "$ds" >/dev/null 2>&1 && [ "$MODE" = "--apply" ]; then
       zfs set compression=zstd-fast-3 "$ds" 2>/dev/null || true
@@ -80,8 +106,23 @@ EOF
   # #99: Ensure weekly ZFS scrub + trim timers across all pools
   if [ "$MODE" = "--apply" ]; then
     for pool in rpool storage kasm optane; do
+      zpool list "$pool" >/dev/null 2>&1 || continue
       systemctl enable --now "zfs-scrub-weekly@${pool}.timer" 2>/dev/null || true
-      systemctl enable --now "zfs-trim-weekly@${pool}.timer" 2>/dev/null || true
+      case "$(pool_trim_capability "$pool")" in
+        supported)
+          if [ "$pool" != storage ]; then
+            zpool set autotrim=on "$pool"
+            systemctl enable --now "zfs-trim-weekly@$pool.timer"
+          fi
+          ;;
+        unsupported)
+          zpool set autotrim=off "$pool"
+          systemctl disable --now "zfs-trim-weekly@$pool.timer"
+          ;;
+        *)
+          log "Leaving TRIM policy unchanged for $pool: device support could not be established"
+          ;;
+      esac
     done
   fi
 
