@@ -246,6 +246,9 @@ if (process.argv.length !== 3 || !dataset || !/^[A-Za-z][A-Za-z0-9_.:-]*(?:\/[A-
     dataset.split("/").some((part) => part === "." || part === "..")) {
   rejectCommand("a trusted source dataset is required");
 }
-const segments = parseForcedCommand(process.env.SSH_ORIGINAL_COMMAND ?? "", dataset);
+const command = process.env.SSH_ORIGINAL_COMMAND ?? "";
+// Syncoid starts its SSH master with exit, then checks it with echo -n.
+if (command === "exit" || command === "echo -n") process.exit(0);
+const segments = parseForcedCommand(command, dataset);
 const exitCode = await executePipeline(segments);
 process.exit(exitCode);

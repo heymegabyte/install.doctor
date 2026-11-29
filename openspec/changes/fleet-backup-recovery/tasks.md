@@ -472,3 +472,13 @@ manual review. Cross-pool numeric comparisons are excluded.
   operands. This verification did not enroll a production key.
 - [ ] Verify the native remote Syncoid command handshake and bind
   any resume token to the authorized dataset before allowing it.
+
+- [x] Accept the exact native Syncoid SSH master startup and echo
+  probe without executing a shell command. On November 29 Legion's
+  installed Syncoid 2.3.0 connected to an isolated OpenSSH listener
+  with a disposable restricted key. It completed full and incremental
+  sends from the pinned fixture dataset. Source and receiver snapshot
+  GUIDs matched. Both receives inherited AES-256-GCM and stayed
+  unmounted. The same key was denied for an out-of-scope dataset.
+  Cleanup removed the fixture key, datasets and listener. The
+  cross-host receiver and resume-token authorization remain open.

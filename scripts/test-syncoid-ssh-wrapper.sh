@@ -33,6 +33,13 @@ reject() {
   fi
 }
 
+for handshake in "exit" "echo -n"; do
+  SSH_ORIGINAL_COMMAND="$handshake" "$WRAPPER" rpool/data >"$TMP/handshake"
+  test ! -s "$TMP/handshake"
+done
+
+reject 'echo -n extra'
+reject 'exit 1'
 reject 'zfs list; id'
 reject 'zfs list && id'
 reject 'zfs list $(id)'
