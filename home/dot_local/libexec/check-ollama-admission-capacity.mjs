@@ -20,6 +20,11 @@ const controller = new AbortController();
 const deadline = AbortSignal.any([controller.signal, AbortSignal.timeout(48_000)]);
 const local = 'http://127.0.0.1:11435';
 
+function transportReason(error) {
+  const code = error?.cause?.code ?? error?.name;
+  return typeof code === 'string' && /^[A-Za-z0-9_]+$/.test(code) ? code : 'unknown';
+}
+
 async function admission(base = local) {
   const path = base === local ? 'loopback' : 'tunnel';
   let response;
@@ -28,9 +33,7 @@ async function admission(base = local) {
       headers, redirect: 'error', signal: AbortSignal.any([deadline, AbortSignal.timeout(3_000)]),
     });
   } catch (error) {
-    const code = error?.cause?.code ?? error?.name;
-    const reason = typeof code === 'string' && /^[A-Za-z0-9_]+$/.test(code) ? code : 'unknown';
-    throw Error(`Ollama ${path} admission transport failed (${reason}).`);
+    throw Error(`Ollama ${path} admission transport failed (${transportReason(error)}).`);
   }
   if (![200, 503].includes(response.status)) throw Error(`Unexpected ${path} admission HTTP ${response.status}.`);
   const state = await response.json();
@@ -66,15 +69,19 @@ if (baselines.some(state => !state.available || state.draining || state.inFlight
 }
 const started = performance.now();
 const requests = Array.from({ length: 2 }, async () => {
-  const response = await inference();
-  if (response.status !== 200) throw Error('Unexpected inference HTTP ' + response.status);
-  const data = await response.json();
-  if (data.done !== true || !Number.isInteger(data.eval_count) || data.eval_count < 1) {
-    throw Error('Inference did not complete with generated tokens.');
+  try {
+    const response = await inference();
+    if (response.status !== 200) return { failure: 'HTTP ' + response.status };
+    const data = await response.json();
+    if (data.done !== true || !Number.isInteger(data.eval_count) || data.eval_count < 1) {
+      return { failure: 'response did not contain a completed generation' };
+    }
+    return { elapsedMs: Math.round(performance.now() - started), generatedTokens: data.eval_count };
+  } catch (error) {
+    return { failure: transportReason(error) };
   }
-  return { elapsedMs: Math.round(performance.now() - started), generatedTokens: data.eval_count };
 });
-const completions = Promise.allSettled(requests);
+const completions = Promise.all(requests);
 try {
   const saturated = await waitForSlots(2);
   if (saturated.available) throw Error('The origin advertised capacity while both slots were in use.');
@@ -84,11 +91,13 @@ try {
     throw Error('The third request was not rejected by the origin capacity boundary.');
   }
   const results = await completions;
-  if (results.some(result => result.status !== 'fulfilled')) throw Error('A canary inference did not complete.');
+  if (results.some(result => result.failure)) {
+    throw Error('Canary inference outcomes: ' + results.map(result => result.failure ?? 'completed').join(', '));
+  }
   const recovered = await waitForSlots(0);
   if (!recovered.available) throw Error('The origin did not become ready after both requests finished.');
   console.log(JSON.stringify({ peakInFlight: 2, excessStatus: 503, recoveredInFlight: 0,
-    requests: results.map(result => result.value) }));
+    requests: results }));
 } finally {
   controller.abort();
   await completions;

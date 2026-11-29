@@ -319,3 +319,21 @@ No origin restart or gateway registration was required for adoption.
   `node --use-system-ca`, the exact revised canary verified TLS using
   the host trust store and passed again at 2.432 and 2.558 seconds.
   Hosted LiteLLM admission and coordination remain unverified.
+
+- [x] Reverify two-slot admission on Legion and macOS after catalog
+  attestation. On November 29 the first separate Tunnel attempts on
+  both hosts observed two occupied slots and the expected excess
+  request denial, but at least one accepted inference on each host
+  did not complete successfully. The prior canary discarded the
+  failure details. The revised canary reports sanitized per-request
+  HTTP status or transport failure while preserving the deadline.
+
+  The subsequent exact canary on Legion and the enrolled Mac, using
+  their system trust stores, accepted and completed two requests,
+  returned the origin's HTTP 503 on a third, and recovered to zero
+  in flight. Legion's 192-token-bound requests completed in 2.212
+  and 2.303 seconds. The AC-powered Mac's 48-token-bound requests
+  completed in 19.577 and 19.592 seconds. The separate successful
+  runs do not resolve the first-run completion failures or prove
+  reliable cold concurrent completion. Hosted LiteLLM routing and
+  coordination remain open.
