@@ -169,9 +169,10 @@ if (allowedModels.size !== selectedModels.length ||
   throw new Error("OLLAMA_PROXY_MODELS must be a nonempty, unique subset of supported local models");
 }
 const maxInventoryBytes = 64 * 1024;
-let inventoryProbe: Promise<boolean> | undefined;
+type VerifiedModel = { name: string; digest: string } & Record<string, unknown>;
+let inventoryProbe: Promise<VerifiedModel[] | null> | undefined;
 
-async function checkLocalInventory(): Promise<boolean> {
+async function checkLocalInventory(): Promise<VerifiedModel[] | null> {
   try {
     const response = await fetch(`http://${CONFIG.upstreamHost}:${CONFIG.upstreamPort}/api/tags`, {
       redirect: "error",
@@ -179,7 +180,7 @@ async function checkLocalInventory(): Promise<boolean> {
     });
     if (!response.ok || !response.body) {
       await response.body?.cancel();
-      return false;
+      return null;
     }
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
@@ -190,30 +191,30 @@ async function checkLocalInventory(): Promise<boolean> {
       bytes += value.byteLength;
       if (bytes > maxInventoryBytes) {
         await reader.cancel();
-        return false;
+        return null;
       }
       chunks.push(value);
     }
     const inventory: unknown = JSON.parse(Buffer.concat(chunks, bytes).toString("utf8"));
     if (!inventory || typeof inventory !== "object" || !("models" in inventory) || !Array.isArray(inventory.models)) {
-      return false;
+      return null;
     }
-    const models = new Set<string>();
+    const models = new Map<string, VerifiedModel>();
     const entries: readonly unknown[] = inventory.models;
     for (const entry of entries) {
       if (!entry || typeof entry !== "object" ||
           !("name" in entry) || typeof entry.name !== "string" || !allowedModels.has(entry.name)) continue;
-      if (models.has(entry.name) || !("digest" in entry) ||
-          approvedModelDigests.get(entry.name) !== entry.digest) return false;
-      models.add(entry.name);
+      const digest = approvedModelDigests.get(entry.name);
+      if (models.has(entry.name) || !digest || !("digest" in entry) || digest !== entry.digest) return null;
+      models.set(entry.name, { ...entry, name: entry.name, digest });
     }
-    return [...allowedModels].every((model) => models.has(model));
+    return models.size === allowedModels.size ? [...models.values()] : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-function localInventoryReady(): Promise<boolean> {
+function verifiedLocalInventory(): Promise<VerifiedModel[] | null> {
   inventoryProbe ??= checkLocalInventory().finally(() => { inventoryProbe = undefined; });
   return inventoryProbe;
 }
@@ -362,7 +363,7 @@ async function handleGatewayRequest(req: IncomingMessage, res: ServerResponse): 
   }
 
   if (path === "/admissionz" && (method === "GET" || headOnly)) {
-    const ready = !isDraining() && inFlight < maxInFlight && await localInventoryReady();
+    const ready = !isDraining() && inFlight < maxInFlight && (await verifiedLocalInventory()) !== null;
     const draining = isDraining();
     const available = ready && !draining && inFlight < maxInFlight;
     writeJsonResponse(res, available ? 200 : 503, { draining, inFlight, available }, headOnly);
@@ -391,6 +392,27 @@ async function handleGatewayRequest(req: IncomingMessage, res: ServerResponse): 
   }
 
   inFlight += 1;
+  if (path === "/api/tags" || path === "/v1/models") {
+    const models = await verifiedLocalInventory();
+    inFlight -= 1;
+    if (models === null) {
+      writeJsonResponse(res, 503, { error: "Ollama local model inventory is unavailable" }, headOnly);
+    } else if (path === "/api/tags") {
+      writeJsonResponse(res, 200, { models }, headOnly);
+    } else {
+      const data = models.map(({ name, modified_at }) => {
+        const modifiedAt = typeof modified_at === "string" ? Date.parse(modified_at) : NaN;
+        return {
+          id: name,
+          object: "model",
+          created: Number.isFinite(modifiedAt) ? Math.floor(modifiedAt / 1000) : 0,
+          owned_by: "ollama",
+        };
+      });
+      writeJsonResponse(res, 200, { object: "list", data }, headOnly);
+    }
+    return;
+  }
   let body: Buffer | null = null;
   const headers = buildForwardedHeaders(req.headers);
   if (method === "POST") {
@@ -403,7 +425,7 @@ async function handleGatewayRequest(req: IncomingMessage, res: ServerResponse): 
       inFlight -= 1;
       return;
     }
-    const ready = await localInventoryReady();
+    const ready = (await verifiedLocalInventory()) !== null;
     if (!ready || isDraining() || res.destroyed) {
       inFlight -= 1;
       if (!res.destroyed) writeJsonResponse(res, 503, { error: "Ollama local model inventory is unavailable" }, false);

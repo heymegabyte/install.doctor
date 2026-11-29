@@ -290,3 +290,10 @@ No origin restart or gateway registration was required for adoption.
   The hosted LiteLLM container still received three Cloudflare
   HTTP 403 challenges on the credential-free preflight. No hosted
   origin credentials were sent.
+
+- [x] Advertise only the verified, approved per-host model subset through
+  native and OpenAI-compatible model listing. The isolated fixture rejected
+  duplicate and drifted approved entries and excluded a valid but unselected
+  model. The macOS loopback canary against native Ollama listed only the
+  selected embedding model on both routes. Adoption by the managed services
+  and the hosted route remain separate verification.

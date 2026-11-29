@@ -18,10 +18,11 @@ test("streams hold admission slots until the upstream closes", { timeout: 10000 
   const { promise: upstreamClosed, resolve: markClosed } = Promise.withResolvers<void>();
   let upstreamRequests = 0;
   let inventoryRequests = 0;
-  let inventoryMode: "valid" | "missing" | "malformed" | "unavailable" | "oversized" | "timeout" | "drifted" = "valid";
+  let inventoryMode: "valid" | "missing" | "malformed" | "unavailable" | "oversized" | "timeout" | "duplicate" | "drifted" = "valid";
   const models = [
     { name: "qwen2.5:7b-instruct", digest: "845dbda0ea48ed749caafd9e6037047aa19acfcfd82e704d7ca97d631a0b697e" },
     { name: "nomic-embed-text:latest", digest: "0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f" },
+    { name: "qwen2.5-coder:14b", digest: "9ec8897f747e246e970bc5cfdda85d22f1123dc2e3d34978a010a75968716849" },
   ];
   const upstream = createServer(async (request, response) => {
     if (request.url === "/api/tags") {
@@ -31,6 +32,7 @@ test("streams hold admission slots until the upstream closes", { timeout: 10000 
       const value = inventoryMode === "malformed" ? "{"
         : inventoryMode === "oversized" ? " ".repeat(70000)
         : JSON.stringify({ models: inventoryMode === "missing" ? models.slice(1)
+          : inventoryMode === "duplicate" ? [...models, models[0]]
           : inventoryMode === "drifted" ? [{ ...models[0], digest: "a".repeat(64) }, models[1]] : models });
       response.end(value);
       return;
@@ -86,7 +88,7 @@ test("streams hold admission slots until the upstream closes", { timeout: 10000 
     env: {
       ...process.env,
       OLLAMA_PROXY_PORT: String(proxyAddress.port),
-      OLLAMA_PROXY_MODELS: models.map(({ name }) => name).join(","),
+      OLLAMA_PROXY_MODELS: models.slice(0, 2).map(({ name }) => name).join(","),
       OLLAMA_UPSTREAM_PORT: String(upstreamAddress.port),
       OLLAMA_PROXY_TIMEOUT_MS: "2000",
       OLLAMA_GATEWAY_TOKEN_FILE: tokenPath,
@@ -119,6 +121,21 @@ test("streams hold admission slots until the upstream closes", { timeout: 10000 
   const initialAdmission = await admission("fixture-token");
   assert.equal(initialAdmission.status, 200);
   await initialAdmission.text();
+  const catalog = (path: string, method = "GET") => fetch(origin + path, {
+    method, headers: { Authorization: "Bearer fixture-token" },
+  });
+  const nativeCatalog = await catalog("/api/tags");
+  assert.equal(nativeCatalog.status, 200);
+  assert.deepEqual((await nativeCatalog.json()).models, models.slice(0, 2));
+  const openAiCatalog = await catalog("/v1/models");
+  assert.equal(openAiCatalog.status, 200);
+  assert.deepEqual(await openAiCatalog.json(), {
+    object: "list",
+    data: models.slice(0, 2).map(({ name }) => ({ id: name, object: "model", created: 0, owned_by: "ollama" })),
+  });
+  const catalogHead = await catalog("/v1/models", "HEAD");
+  assert.equal(catalogHead.status, 200);
+  assert.equal(await catalogHead.text(), "");
   const excludedLocalModel = await fetch(origin + "/api/chat", {
     method: "POST",
     headers: { Authorization: "Bearer fixture-token", "Content-Type": "application/json" },
@@ -126,10 +143,15 @@ test("streams hold admission slots until the upstream closes", { timeout: 10000 
   });
   assert.equal(excludedLocalModel.status, 403);
   await excludedLocalModel.text();
-  for (inventoryMode of ["missing", "malformed", "unavailable", "oversized", "timeout", "drifted"] as const) {
+  for (inventoryMode of ["missing", "malformed", "unavailable", "oversized", "timeout", "duplicate", "drifted"] as const) {
     const unavailable = await admission("fixture-token");
     assert.equal(unavailable.status, 503, inventoryMode);
     assert.equal((await unavailable.json()).available, false);
+  }
+  for (const path of ["/api/tags", "/v1/models"]) {
+    const driftedCatalog = await catalog(path);
+    assert.equal(driftedCatalog.status, 503);
+    assert.equal((await driftedCatalog.json()).error, "Ollama local model inventory is unavailable");
   }
   const refusedDriftedModel = await fetch(origin + "/api/generate", {
     method: "POST",
