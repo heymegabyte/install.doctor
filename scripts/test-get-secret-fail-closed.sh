@@ -67,6 +67,22 @@ export OPERATIONAL_FIXTURE=fixture-ambient-value
 : >"$FIXTURE_LOG"
 [[ "$(FIXTURE_SCENARIO=permitted get_secret OPERATIONAL_FIXTURE)" = fixture-operational-value ]]
 [[ "$(cat "$FIXTURE_LOG")" = $'login\nread' ]]
+if [[ "$(uname -s)" == Linux ]]; then
+  credential="$HOME/.config/infisical/universal-auth-client-secret"
+  mv "$credential" "$credential.valid"
+  for shape in symlink fifo oversized; do
+    : >"$FIXTURE_LOG"
+    case "$shape" in
+      symlink) ln -s "$credential.valid" "$credential" ;;
+      fifo) mkfifo -m 600 "$credential" ;;
+      oversized) head -c 4097 /dev/zero >"$credential"; chmod 600 "$credential" ;;
+    esac
+    FIXTURE_SCENARIO=permitted expect_unavailable OPERATIONAL_FIXTURE
+    [[ ! -s "$FIXTURE_LOG" ]]
+    unlink "$credential"
+  done
+  mv "$credential.valid" "$credential"
+fi
 : >"$FIXTURE_LOG"
 FIXTURE_SCENARIO=denied expect_unavailable AGE_PASSWORD
 [[ "$(cat "$FIXTURE_LOG")" = $'login\nread' ]]

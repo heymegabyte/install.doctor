@@ -115,3 +115,18 @@ After enrollment, verify allowed reads, cross-host and administrative
 denials, and renewal and revocation. Then bind the two Nexus Access
 credentials to the managed adapter and verify a real authenticated
 cold and warm request. The existing cached path remains available.
+
+On November 29, a credential-file canary ran the shared `get-secret`
+with synthetic credentials on Legion Linux and managed macOS.
+Linux opened its credential without following the final symlink,
+verified the owner and mode on that descriptor, and read at most
+4,097 bytes. The fixture accepted the normal credential, refused a
+symlink, FIFO and oversized file before contacting the synthetic
+authority, and completed the existing outage and wrong-path checks.
+The macOS Keychain fixture still passed. Neither fixture accessed
+a production credential.
+
+Legion's deployed lookup still uses its existing implementation and
+the host Infisical binding remains absent. Leave the standalone R2
+writer in service until the new scoped operator binding and real
+consumer checks are available.
