@@ -12,7 +12,7 @@ Usage: reconcile-litellm-ollama-fleet.sh CONFIG --api-base URL --rpm NUMBER [--t
 Adds one deployment per model alias that already has an exact template
 (default: ollama_chat/qwen2.5:7b-instruct). Prints the number added.
 
---require-ready checks /admissionz with OLLAMA_GATEWAY_TOKEN. Set
+--require-ready checks /admissionz and the selected local model with OLLAMA_GATEWAY_TOKEN. Set
 OLLAMA_GATEWAY_ADMISSION_ORIGINS to a comma-separated list of trusted
 origins before running from the gateway network.
 --plan prints the count without modifying the catalog.
@@ -100,7 +100,7 @@ esac
 
 if [ "$mode" = --require-ready ]; then
   command -v node >/dev/null 2>&1 || die 'node is required for the admission probe'
-  node --input-type=module - "$api_base" <<'JS_PROBE'
+  node --input-type=module - "$api_base" "$template_model" <<'JS_PROBE'
 const reject = (message) => {
   console.error("reconcile-litellm-ollama-fleet: " + message);
   process.exit(2);
@@ -120,17 +120,33 @@ if (process.argv[2] !== requested.origin ||
 }
 const token = process.env.OLLAMA_GATEWAY_TOKEN;
 if (!token) reject("OLLAMA_GATEWAY_TOKEN is required for the admission probe");
+const model = /^ollama(?:_chat)?\/([a-z0-9][a-z0-9_.:/-]{0,127})$/.exec(process.argv[3])?.[1];
+if (!model) reject("the admission probe requires a named Ollama template model");
+const headers = { Authorization: "Bearer " + token };
+const signal = AbortSignal.timeout(5000);
 try {
   const response = await fetch(new URL("/admissionz", requested), {
-    headers: { Authorization: "Bearer " + token },
+    headers,
     redirect: "error",
-    signal: AbortSignal.timeout(5000),
+    signal,
   });
   if (response.status !== 200) reject("origin admission returned HTTP " + response.status);
   const status = await response.json();
   if (status?.available !== true || status?.draining !== false ||
       !Number.isSafeInteger(status?.inFlight) || status.inFlight < 0 || status.inFlight >= 2) {
     reject("origin admission did not report ready");
+  }
+  const modelStatus = await fetch(new URL("/api/show", requested), {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ model }),
+    redirect: "error",
+    signal,
+  });
+  await modelStatus.body?.cancel();
+  if (modelStatus.status !== 200 ||
+      !/^application\/json(?:[; ]|$)/i.test(modelStatus.headers.get("content-type") ?? "")) {
+    reject("origin did not admit the selected model (HTTP " + modelStatus.status + ")");
   }
 } catch {
   reject("authenticated origin admission probe failed");

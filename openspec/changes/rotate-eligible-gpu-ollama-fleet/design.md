@@ -55,3 +55,9 @@ limited to a separately named disposable *.staged.yaml copy. A
 successful one-time probe
 does not remove previously enrolled nodes or continuously enforce
 availability during inference.
+
+The active write also probes authenticated `/api/show` for the
+exact template model within the same five-second deadline. The
+managed origin checks its model allowlist and pinned local inventory
+on that route. This prevents a ready node selected for a smaller
+subset from entering an incompatible alias.

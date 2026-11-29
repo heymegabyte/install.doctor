@@ -242,3 +242,10 @@ No origin restart or gateway registration was required for adoption.
   probe enrolled one disposable route, reapplied with zero additions,
   and preserved the synthetic cloud provider reference. The hosted
   controller and live catalog were outside that canary.
+
+- [x] Require the exact model admitted by the destination origin
+  before writing an active catalog. All 23 fixtures passed. With a
+  ready Legion origin, an authenticated unapproved model received
+  HTTP 403 and the disposable catalog stayed byte-identical. The
+  approved model added one route and zero on reapply. No hosted
+  gateway configuration was changed.

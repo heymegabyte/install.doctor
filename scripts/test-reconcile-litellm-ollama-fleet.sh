@@ -193,13 +193,23 @@ const [script, config] = process.argv.slice(2);
 const catalog = "model_list:\n  - model_name: local\n    litellm_params:\n      model: ollama_chat/qwen2.5:7b-instruct\n";
 let status = 403;
 let busy = 0;
+let modelStatus = 403;
+let receivedModel;
 let requests = 0;
 let receivedRoute;
 let receivedAuth;
-const server = createServer((request, response) => {
+const server = createServer(async (request, response) => {
   requests++;
   receivedRoute = request.url;
   receivedAuth = request.headers.authorization;
+  if (request.url === "/api/show") {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    receivedModel = JSON.parse(Buffer.concat(chunks).toString()).model;
+    response.writeHead(modelStatus, { "Content-Type": "application/json" });
+    response.end("{}");
+    return;
+  }
   response.writeHead(status, { "Content-Type": "application/json" });
   response.end(JSON.stringify({ available: status === 200, draining: status === 503, inFlight: busy }));
 });
@@ -226,16 +236,20 @@ try {
   assert.equal(await reconcile(origin), 2);
   assert.equal(readFileSync(config, "utf8"), catalog);
   busy = 1;
+  assert.equal(await reconcile(origin), 2);
+  assert.equal(readFileSync(config, "utf8"), catalog);
+  modelStatus = 200;
   assert.equal(await reconcile(origin), 0);
   assert.ok(readFileSync(config, "utf8").includes(origin));
-  assert.equal(receivedRoute, "/admissionz");
+  assert.equal(receivedRoute, "/api/show");
+  assert.equal(receivedModel, "qwen2.5:7b-instruct");
   assert.equal(receivedAuth, "Bearer fixture-token");
 } finally {
   server.close();
 }
 JS
   then
-    pass "ready gate authenticates only to approved origins and leaves challenged or drained catalogs untouched"
+    pass "ready gate authenticates only to approved origins and leaves challenged, drained, saturated, or model-excluded origins unchanged"
   else
     fail "ready gate fixture failed"
   fi
