@@ -217,3 +217,12 @@ remove the newly owned drop-in, reload systemd, and restart Ollama.
   failed on Legion without creating or overwriting it. Default-off
   provisioning remained inert in all 16 policy checks. Hosted gateway
   verification remains open while its liveliness route returns 530.
+
+On November 29 Legion, Omen, and the enrolled Mac adopted the pinned
+post-install hook from `828e90d7` at the normal
+`~/.local/bin/post-installx/post-litellm-enroll.sh` path. The path was
+absent on these hosts before adoption. The staged check and two
+consecutive installed invocations succeeded against each host's
+managed origin. The installed digest remained
+`5189a60dac84e07eeb06a63b2cc2425ed488d843e03049b25199f6719c71b9e8`.
+No origin restart or gateway registration was required for adoption.
