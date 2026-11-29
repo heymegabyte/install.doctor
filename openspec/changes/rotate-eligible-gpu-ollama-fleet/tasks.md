@@ -337,3 +337,31 @@ No origin restart or gateway registration was required for adoption.
   runs do not resolve the first-run completion failures or prove
   reliable cold concurrent completion. Hosted LiteLLM routing and
   coordination remain open.
+
+### Cold concurrent admission, November 29, 2026
+
+Both hosts reported zero resident models through native Ollama
+immediately before the admission canary. Both proxies correctly
+reported two in-flight requests and threaded the excess rejection
+through their authenticated Tunnel. The AC-powered Mac completed
+both 48-token requests in 42.582 and 42.742 seconds and returned
+to zero in flight. On Legion both admitted requests hit the
+48-second canary deadline. An independent post-deadline origin
+probe returned HTTP 200 with zero in flight and capacity available.
+Cold concurrent completion within this budget is therefore
+unverified on Legion. Keep the limits and retain cold acceptance
+as a separate gate before hosted routing.
+
+A separate Legion stream started from zero resident models and
+completed 12 tokens through the authenticated Tunnel. Response
+headers arrived at 46.041 seconds, the first response bytes and
+token at 46.243 seconds, and the final event at 47.674 seconds.
+Ollama reported 23.151 seconds of model load time. The request
+used zero keep-alive and NVIDIA memory returned to 14 MiB idle.
+This demonstrates a successful cold single stream with little
+margin under the concurrent canary deadline. It does not attribute
+the remaining time to a single component or establish hosted
+gateway timeout behavior. Do not advertise cold concurrent Legion
+capacity to hosted callers without a separately verified warmup
+policy or an end-to-end request budget that accommodates measured
+cold behavior.
