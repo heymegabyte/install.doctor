@@ -389,3 +389,20 @@ with `node --use-system-ca check-ollama-admission-capacity.mjs --prewarm`
 as the enrolled Legion origin user. A hosted readiness gate still
 needs to verify its own authenticated transport, state and request
 budget before promoting this result to production routing.
+
+- [x] Fail the readiness preflight before sending the origin bearer
+  when the approved URL does not return the expected anonymous origin
+  denial. Fixtures covered HTTP 403, redirect, unexpected HTTP 200
+  and an unrelated JSON HTTP 401 without an authenticated request.
+  The complete reconciliation suite passed all 23 checks. On November
+  29 the exact probe in the running LiteLLM container returned the
+  credential-free HTTP 403 classification for all three origins.
+  From Omen, the same probe reached its bearer boundary and passed
+  both authorized admission and selected model checks. No hosted
+  route or model was admitted.
+
+  The catalog template's 45-second stream timeout is shorter than
+  Legion's measured 46.243-second cold first token. The readiness
+  probe alone does not establish the hosted request budget. Keep
+  hosted cold admission gated on a warmup or independently validated
+  timeout policy and the private-route acceptance.

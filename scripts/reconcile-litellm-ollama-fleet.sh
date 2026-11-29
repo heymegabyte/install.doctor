@@ -12,7 +12,8 @@ Usage: reconcile-litellm-ollama-fleet.sh CONFIG --api-base URL --rpm NUMBER [--t
 Adds one deployment per model alias that already has an exact template
 (default: ollama_chat/qwen2.5:7b-instruct). Prints the number added.
 
---require-ready checks /admissionz and the selected local model with OLLAMA_GATEWAY_TOKEN. Set
+--require-ready first verifies the unauthenticated origin response, then checks
+/admissionz and the selected local model with OLLAMA_GATEWAY_TOKEN. Set
 OLLAMA_GATEWAY_ADMISSION_ORIGINS to a comma-separated list of trusted
 origins before running from the gateway network.
 --plan prints the count without modifying the catalog.
@@ -124,8 +125,23 @@ const model = /^ollama(?:_chat)?\/([a-z0-9][a-z0-9_.:/-]{0,127})$/.exec(process.
 if (!model) reject("the admission probe requires a named Ollama template model");
 const headers = { Authorization: "Bearer " + token };
 const signal = AbortSignal.timeout(5000);
+const admissionUrl = new URL("/admissionz", requested);
 try {
-  const response = await fetch(new URL("/admissionz", requested), {
+  const anonymous = await fetch(admissionUrl, { redirect: "manual", signal });
+  if (anonymous.status !== 401 ||
+      !/^application\/json(?:[; ]|$)/i.test(anonymous.headers.get("content-type") ?? "")) {
+    await anonymous.body?.cancel();
+    reject("origin preflight did not reach the bearer boundary (HTTP " + anonymous.status + "); no origin credential sent");
+  }
+  const denial = await anonymous.json().catch(() => null);
+  if (denial?.error !== "Unauthorized: valid Bearer token required") {
+    reject("origin preflight did not return the expected bearer denial; no origin credential sent");
+  }
+} catch {
+  reject("origin preflight transport failed; no origin credential sent");
+}
+try {
+  const response = await fetch(admissionUrl, {
     headers,
     redirect: "error",
     signal,

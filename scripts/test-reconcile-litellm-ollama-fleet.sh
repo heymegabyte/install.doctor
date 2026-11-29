@@ -191,17 +191,26 @@ import { createServer } from "node:http";
 
 const [script, config] = process.argv.slice(2);
 const catalog = "model_list:\n  - model_name: local\n    litellm_params:\n      model: ollama_chat/qwen2.5:7b-instruct\n";
-let status = 403;
+let preflightStatus = 403;
+let preflightDenial = "Unauthorized: valid Bearer token required";
+let status = 503;
 let busy = 0;
 let modelStatus = 403;
 let receivedModel;
 let requests = 0;
+let authenticatedRequests = 0;
 let receivedRoute;
 let receivedAuth;
 const server = createServer(async (request, response) => {
   requests++;
   receivedRoute = request.url;
   receivedAuth = request.headers.authorization;
+  if (!receivedAuth) {
+    response.writeHead(preflightStatus, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ error: preflightDenial }));
+    return;
+  }
+  authenticatedRequests++;
   if (request.url === "/api/show") {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
@@ -227,10 +236,19 @@ try {
   writeFileSync(config, catalog);
   assert.equal(await reconcile(""), 2);
   assert.equal(requests, 0);
-  for (status of [403, 503]) {
+  for (preflightStatus of [403, 302, 200]) {
     assert.equal(await reconcile(origin), 2);
     assert.equal(readFileSync(config, "utf8"), catalog);
+    assert.equal(authenticatedRequests, 0);
   }
+  preflightStatus = 401;
+  preflightDenial = "Unexpected gateway response";
+  assert.equal(await reconcile(origin), 2);
+  assert.equal(authenticatedRequests, 0);
+  preflightDenial = "Unauthorized: valid Bearer token required";
+  assert.equal(await reconcile(origin), 2);
+  assert.equal(authenticatedRequests, 1);
+  assert.equal(readFileSync(config, "utf8"), catalog);
   status = 200;
   busy = 2;
   assert.equal(await reconcile(origin), 2);
@@ -249,7 +267,7 @@ try {
 }
 JS
   then
-    pass "ready gate authenticates only to approved origins and leaves challenged, drained, saturated, or model-excluded origins unchanged"
+    pass "ready gate withholds bearer on edge challenge and leaves drained, saturated, or model-excluded origins unchanged"
   else
     fail "ready gate fixture failed"
   fi
