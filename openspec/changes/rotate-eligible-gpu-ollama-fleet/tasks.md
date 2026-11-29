@@ -365,3 +365,27 @@ gateway timeout behavior. Do not advertise cold concurrent Legion
 capacity to hosted callers without a separately verified warmup
 policy or an end-to-end request budget that accommodates measured
 cold behavior.
+
+### Bounded Legion prewarm canary
+
+The explicit `--prewarm` mode is scoped to Legion. It requires idle
+admission in both views and zero native resident models, then sends
+one authenticated loopback load-only request for the approved 7B model
+with context 2,048, a 70-second deadline and 90-second keep-alive.
+It confirms GPU residency and runs the normal authenticated Tunnel
+capacity check under its independent 48-second deadline. The mode
+has no scheduler or production routing side effect.
+
+On November 29, the first isolated procedure loaded the model in
+22.846 seconds with 4,643,283,270 bytes of reported VRAM. The two
+accepted Tunnel requests completed in 26.434 and 26.522 seconds and
+the third received the origin's HTTP 503. Admission returned to zero.
+
+The exact canary revision repeated the result from zero resident
+models. Load-only took 23.306 seconds. The two accepted requests
+completed in 26.405 and 26.492 seconds, with peak two, excess HTTP
+503, and zero in flight at completion. Run the checked-in script
+with `node --use-system-ca check-ollama-admission-capacity.mjs --prewarm`
+as the enrolled Legion origin user. A hosted readiness gate still
+needs to verify its own authenticated transport, state and request
+budget before promoting this result to production routing.
