@@ -29,7 +29,7 @@ The repair is blocked on all of:
 1. Stop new stateful placement and capture fresh read-only assessment evidence.
 2. Create and verify an encrypted independent backup; restore representative data into an isolated target.
 3. Record installed packages, boot entries, partition GUIDs, pool/dataset properties, mountpoints, and required application-native dumps.
-4. Power down and replace the identified SSD. Because the existing pool is a single-device root pool, use the Ubuntu/OpenZFS root recovery procedure appropriate to the installed release; recreate EFI, `bpool`, swap, and encrypted `rpool` deliberately rather than pretending an online mirror replacement is available.
+4. Power down and replace the identified SSD. Because the existing pool is a single-device root pool, use the Ubuntu/OpenZFS root recovery procedure appropriate to the installed release; recreate EFI, `bpool`, swap, and `rpool` under Zen's authorized encryption policy rather than pretending an online mirror replacement is available.
 5. Restore through the proven recovery path, reinstall shim/GRUB to the new EFI partition, and verify boot without the old SSD.
 6. Verify application behavior and content, then run a scrub. Report the pool pending until the scrub completes with zero errors.
 7. Retain the old device unchanged until recovery is accepted; then handle it under the approved media-disposal process.
@@ -54,3 +54,17 @@ remain unknown. Establish an independent console or wired management
 path before attempting device changes. Preserve the protected recovery
 generation until an equivalent replacement has passed an independent
 restore.
+
+## November 29 R2 recovery and access readback
+
+The protected November 27 home backup also restored independently from
+Cloudflare R2. The drill recovered 126,802 regular files and 1,697
+symlinks and verified that encrypted scratch was removed. Current
+application data, the two recorded corrupt objects, boot
+reconstruction, and offline credential recovery still require evidence.
+[Offsite restore evidence](https://github.com/heymegabyte/legion.megabyte.space/blob/70524cd/evidence/2026-11-28-zen-wasabi-home/README.md).
+
+The enrolled SSH route timed out before the banner and a LAN probe
+returned no SSH host key. Prometheus returned no current Zen `up`
+series. Current pool health is unknown. Resume read-only assessment
+from an authenticated local console or restored wired management.
