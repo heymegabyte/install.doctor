@@ -25,6 +25,7 @@ import {
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { pipeline } from "node:stream/promises";
 
 interface ProxyConfiguration {
   readonly host: string;
@@ -449,38 +450,105 @@ async function handlePrivateNpm(
     return;
   }
 
+  const abort = new AbortController();
+  const cancelOnClose = () => { if (!res.writableFinished) abort.abort(); };
+  res.once("close", cancelOnClose);
   try {
     const target = new URL(CONFIG.nexusBaseUrl + "/repository/npm-hosted/" + relativePath);
-    const headers = { authorization, accept: req.headers.accept ?? "application/json", ...nexusNpmAccessHeaders(target) };
+    const archive = target.pathname.endsWith(".tgz");
+    const range = archive && !headOnly ? req.headers.range : undefined;
+    if (range && !/^bytes=(?:[0-9]+-[0-9]*|-[0-9]+)$/.test(range)) {
+      sendBufferResponse(res, 400, "text/plain", Buffer.from("Expected one byte range\n"), "PRIVATE-NEXUS", false);
+      return;
+    }
+    const headers = {
+      authorization,
+      accept: req.headers.accept ?? "application/json",
+      // Fetch already requests identity encoding for byte ranges.
+      ...(!range && archive ? { "accept-encoding": "identity" } : {}),
+      ...nexusNpmAccessHeaders(target),
+      ...(range ? { range, ...(req.headers["if-range"] ? { "if-range": req.headers["if-range"] } : {}) } : {}),
+    };
     const remote = await fetch(target, {
       method: headOnly ? "HEAD" : "GET",
       headers,
       redirect: "error",
-      signal: AbortSignal.timeout(CONFIG.upstreamTimeoutMs),
+      signal: AbortSignal.any([abort.signal, AbortSignal.timeout(CONFIG.upstreamTimeoutMs)]),
     });
     const contentType = remote.headers.get("content-type") ?? "application/octet-stream";
+    const encoding = remote.headers.get("content-encoding");
     if (remote.ok && isNpmHtml("npm-hosted", contentType)) {
       await remote.body?.cancel();
       throw new Error("Unexpected HTML from private npm origin");
     }
     const challenge = remote.headers.get("www-authenticate");
     if (remote.status === 401 && challenge) res.setHeader("WWW-Authenticate", challenge);
+    const reportedLength = remote.headers.get("content-length");
+    const length = reportedLength && /^[0-9]+$/.test(reportedLength) ? reportedLength : undefined;
+    const baseHeaders = {
+      "Content-Type": contentType,
+      "X-Megabyte-Cache": "PRIVATE-NEXUS",
+      Connection: "close",
+    };
     if (headOnly) {
-      const length = remote.headers.get("content-length");
       res.writeHead(remote.status, {
-        "Content-Type": contentType,
-        "X-Megabyte-Cache": "PRIVATE-NEXUS",
-        Connection: "close",
-        ...(!/json/i.test(contentType) && length && /^[0-9]+$/.test(length) ? { "Content-Length": length } : {}),
+        ...baseHeaders,
+        ...(!/json/i.test(contentType) && length && (!encoding || encoding === "identity") ?
+          { "Content-Length": length } : {}),
       });
       res.end();
       return;
     }
-    const payload = Buffer.from(await remote.arrayBuffer());
+    const contentRange = remote.headers.get("content-range") ?? "";
+    if (archive && remote.ok) {
+      const partial = /^bytes ([0-9]+)-([0-9]+)\/([0-9]+)$/.exec(contentRange);
+      const [start, end, size] = (partial?.slice(1) ?? []).map(Number);
+      const [requestedStart, requestedEnd] = range?.slice("bytes=".length).split("-") ?? [];
+      const expectedStart = requestedStart === "" ? Math.max(size - Number(requestedEnd), 0) : Number(requestedStart);
+      const expectedEnd = requestedStart === "" || requestedEnd === "" ?
+        size - 1 : Math.min(Number(requestedEnd), size - 1);
+      const validPartial = range && partial && [start, end, size].every(Number.isSafeInteger) &&
+        start === expectedStart && end === expectedEnd && start <= end && end < size &&
+        (!length || Number(length) === end - start + 1);
+      if (!remote.body || (encoding && encoding !== "identity") ||
+          (remote.status !== 200 && !(remote.status === 206 && validPartial))) {
+        await remote.body?.cancel();
+        throw new Error("Unexpected private npm artifact response");
+      }
+      res.writeHead(remote.status, {
+        ...baseHeaders,
+        ...(length ? { "Content-Length": length } : {}),
+        ...(remote.status === 206 ? { "Content-Range": contentRange } : {}),
+        ...(remote.headers.get("accept-ranges") === "bytes" ? { "Accept-Ranges": "bytes" } : {}),
+      });
+      await pipeline(remote.body, res);
+      return;
+    }
+    const chunks: Uint8Array[] = [];
+    let bytes = 0;
+    if (remote.body) {
+      const reader = remote.body.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > 16 * 1024 * 1024) {
+          await reader.cancel();
+          throw new Error("Private npm metadata exceeded the response limit");
+        }
+        chunks.push(value);
+      }
+    }
+    const payload = Buffer.concat(chunks, bytes);
     const body = remote.ok && /json/i.test(contentType) ? rewritePrivateNpmMetadata(payload) : payload;
-    sendBufferResponse(res, remote.status, contentType, body, "PRIVATE-NEXUS", headOnly);
+    const unsatisfiedRange = remote.status === 416 && range && /^bytes \*\/[0-9]+$/.test(contentRange);
+    sendBufferResponse(res, remote.status, contentType, body, "PRIVATE-NEXUS", false,
+      unsatisfiedRange ? contentRange : undefined);
   } catch {
-    sendBufferResponse(res, 502, "text/plain", Buffer.from("Private npm origin unavailable\n"), "PRIVATE-NEXUS", headOnly);
+    if (res.headersSent) res.destroy();
+    else sendBufferResponse(res, 502, "text/plain", Buffer.from("Private npm origin unavailable\n"), "PRIVATE-NEXUS", headOnly);
+  } finally {
+    res.off("close", cancelOnClose);
   }
 }
 

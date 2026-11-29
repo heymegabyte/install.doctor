@@ -164,6 +164,8 @@ describe("Workstation TypeScript Daemons", () => {
     let publicHits = 0;
     let hostedHits = 0;
     let hostedHeadHits = 0;
+    let finishArchive: (() => void) | undefined;
+    let wrongRange = false;
     const upstream = createServer((req, res) => {
       if (req.url?.startsWith("/public/")) {
         assert.equal(req.headers["cf-access-client-id"], undefined);
@@ -186,6 +188,19 @@ describe("Workstation TypeScript Daemons", () => {
         hostedHeadHits++;
         assert.equal(req.url, "/repository/npm-hosted/reserved-fixture/-/fixture.tgz");
         res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": "42" }).end();
+        return;
+      }
+      if (req.url === "/repository/npm-hosted/reserved-fixture/-/fixture.tgz") {
+        assert.equal(req.headers["accept-encoding"], "identity");
+        if (req.headers.range) {
+          assert.equal(req.headers.range, "bytes=2-4");
+          assert.equal(req.headers["if-range"], '"fixture-v1"');
+          res.writeHead(206, { "Content-Type": "application/octet-stream", "Content-Range": wrongRange ? "bytes 1-3/6" : "bytes 2-4/6", "Content-Length": "3" }).end("cde");
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": "6" });
+        res.write("abc");
+        finishArchive = () => res.end("def");
         return;
       }
       if (status === 204) {
@@ -250,9 +265,34 @@ describe("Workstation TypeScript Daemons", () => {
     assert.equal(await head.text(), "");
     assert.equal(hostedHeadHits, 1);
     assert.equal(publicHits, 1);
+    const archiveUrl = base + "/repository/npm-hosted/reserved-fixture/-/fixture.tgz";
+    const archive = await fetch(archiveUrl, { headers, signal: AbortSignal.timeout(3000) });
+    assert.equal(archive.status, 200);
+    assert.equal(archive.headers.get("cache-control"), "no-store");
+    const reader = archive.body?.getReader();
+    assert.ok(reader);
+    const first = await reader.read();
+    assert.equal(new TextDecoder().decode(first.value), "abc");
+    assert.ok(finishArchive);
+    finishArchive();
+    assert.equal(new TextDecoder().decode((await reader.read()).value), "def");
+    assert.equal((await reader.read()).done, true);
+
+    const partial = await fetch(archiveUrl, { headers: { ...headers, range: "bytes=2-4", "if-range": '"fixture-v1"' } });
+    assert.equal(partial.status, 206);
+    assert.equal(partial.headers.get("content-range"), "bytes 2-4/6");
+    assert.equal(await partial.text(), "cde");
+    wrongRange = true;
+    const mismatch = await fetch(archiveUrl, { headers: { ...headers, range: "bytes=2-4", "if-range": '"fixture-v1"' } });
+    assert.equal(mismatch.status, 502);
+
+    const invalidRange = await fetch(archiveUrl, { headers: { ...headers, range: "bytes=0-1,3-4" } });
+    assert.equal(invalidRange.status, 400);
+    assert.equal(publicHits, 1);
+
     rmSync(secret);
     assert.equal((await fetch(path, { headers })).status, 502);
-    assert.equal(hostedHits, 7);
+    assert.equal(hostedHits, 10);
     assert.equal(readFileSync(join(shard, digest + ".body.json"), "utf8"), "shared cache sentinel");
   });
 
