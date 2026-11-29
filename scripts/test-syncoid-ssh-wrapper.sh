@@ -13,12 +13,21 @@ printf '%s\n' "$@"
 SH
 chmod +x "$TMP/bin/zfs"
 
-PATH="$TMP/bin:$PATH" SSH_ORIGINAL_COMMAND='zfs list -H -o name rpool/data' "$WRAPPER" >"$TMP/allowed"
+PATH="$TMP/bin:$PATH" SSH_ORIGINAL_COMMAND='zfs list -H -o name rpool/data' "$WRAPPER" rpool/data >"$TMP/allowed"
 grep -Fxq 'list' "$TMP/allowed"
 grep -Fxq 'rpool/data' "$TMP/allowed"
 
+cat >"$TMP/bin/zstd" <<'SH'
+#!/bin/sh
+test "$1" = -3
+cat
+SH
+chmod +x "$TMP/bin/zstd"
+PATH="$TMP/bin:$PATH" SSH_ORIGINAL_COMMAND='zfs send -i rpool/data@base rpool/data@fixture | zstd -3' "$WRAPPER" rpool/data >"$TMP/stream"
+grep -Fxq 'rpool/data@fixture' "$TMP/stream"
+
 reject() {
-  if PATH="$TMP/bin:$PATH" SSH_ORIGINAL_COMMAND="$1" "$WRAPPER" >/dev/null 2>&1; then
+  if PATH="$TMP/bin:$PATH" SSH_ORIGINAL_COMMAND="$1" "$WRAPPER" rpool/data >/dev/null 2>&1; then
     printf 'accepted unsafe command: %s\n' "$1" >&2
     exit 1
   fi
@@ -32,5 +41,15 @@ reject 'zfs destroy rpool/data'
 reject 'zfs send rpool/data@snap --output=/tmp/leak'
 reject '/bin/sh -c id'
 reject 'zpool status; id'
+reject 'zfs list -H -o name rpool/other'
+reject 'zfs list -H -o name rpool rpool/data'
+reject 'zfs send -R rpool/data@fixture'
+reject 'zfs send rpool/data2@fixture'
+reject 'zfs send -t opaque-fixture'
+reject 'zfs send rpool/data@fixture | zstd unexpected-operand'
+reject 'zfs send rpool/data@fixture | mbuffer -q -s 128k -m 2048M'
+if PATH="$TMP/bin:$PATH" SSH_ORIGINAL_COMMAND='zfs list rpool/data' "$WRAPPER" >/dev/null 2>&1; then
+  exit 1
+fi
 
 echo 'syncoid-ssh-wrapper: PASS'

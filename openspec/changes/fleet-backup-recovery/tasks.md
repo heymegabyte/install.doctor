@@ -460,3 +460,15 @@ manual review. Cross-pool numeric comparisons are excluded.
   synthetic preflight passed on macOS and Legion Linux. Swapped pins,
   tampered ciphertext, a missing file, a symlink and a malformed pin
   were rejected. Production custody remains open.
+
+### Constrain Syncoid SSH source commands
+
+- [x] Require an explicit dataset in the operator-owned SSH forced
+  command. Validate exact read and send argument shapes and bound
+  streaming filters to the observed options. A Legion native
+  canary allowed its scoped list and property query and refused a
+  different dataset. Fixtures checked streaming, unrestricted
+  queries, recursive send, unstaged resume tokens and filter
+  operands. This verification did not enroll a production key.
+- [ ] Verify the native remote Syncoid command handshake and bind
+  any resume token to the authorized dataset before allowing it.
