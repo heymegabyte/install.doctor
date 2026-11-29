@@ -429,6 +429,9 @@ manual review. Cross-pool numeric comparisons are excluded.
   On November 29 UTC, Legion and Omen reported the same full native key
   fingerprint, with private tmpfs cleanup on both. See the
   [offline recovery runbook](../../../docs/FLEET-OFFLINE-RECOVERY.md#shared-active-pbs-encryption-key-november-29).
+- [x] Add a streamed native fingerprint check for a pinned PBS key.
+  Verify expected, mismatch, invalid key, and invalid argument on Legion
+  and Omen without writing key contents to disk.
 - [ ] Restore authoritative PBS connectivity and map protected historical
   generations to verified native key fingerprints.
 - [ ] Preserve historical material in the offline package and verify it

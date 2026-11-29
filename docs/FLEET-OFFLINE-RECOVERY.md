@@ -155,4 +155,23 @@ fingerprint at capture and restore, deny cross-host access, and
 verify the protected older generation remains readable. A
 passphrase change alone does not separate the data keys.
 
+### Check a pinned PBS key before a rotation canary
+
+Pass the enrolled host's native key to `verify-pbs-key-fingerprint`
+through stdin. Use a Bash shell with `pipefail` so failure of the
+secret reader fails the whole check.
+
+```bash
+set -o pipefail
+get-secret PBS_ENCRYPTION_KEY | verify-pbs-key-fingerprint "$expected_fingerprint"
+```
+
+On November 29 UTC, the helper accepted the enrolled key on Legion
+and Omen and rejected a different expected fingerprint, invalid key
+input, and a malformed fingerprint argument on both hosts. The
+checks passed the key through a pipe and stored only the test script
+in temporary storage. The native fingerprint is key metadata.
+Require a separate successful encrypted capture, failed wrong-key
+restore, and successful correct-key restore before activation.
+
 [Proxmox client encryption and recovery](https://pbs.proxmox.com/docs/backup-client.html#encryption)
