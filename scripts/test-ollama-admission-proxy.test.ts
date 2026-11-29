@@ -8,12 +8,28 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-test("streams hold admission slots until the upstream closes", { timeout: 10000 }, async (t) => {
+test("origin admission enforces power, drain, and streaming bounds", { timeout: 18000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ollama-stream-test-"));
   t.after(() => rmSync(directory, { recursive: true }));
   const tokenPath = join(directory, "token");
   const drainPath = join(directory, "drain");
+  const powerPath = join(directory, "power-state");
+  const powerMock = join(directory, "mock-darwin-power.mjs");
   writeFileSync(tokenPath, "fixture-token", { mode: 0o600 });
+  writeFileSync(powerPath, "AC Power");
+  writeFileSync(powerMock, `
+    import childProcess from "node:child_process";
+    import { readFileSync } from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const execFile = childProcess.execFile;
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    childProcess.execFile = (file, args, options, callback) => {
+      if (file !== "/usr/bin/pmset") return execFile(file, args, options, callback);
+      const source = readFileSync(${JSON.stringify(powerPath)}, "utf8");
+      setImmediate(() => callback(null, "Now drawing from '" + source + "'\\n", ""));
+    };
+    syncBuiltinESMExports();
+  `);
 
   const { promise: upstreamClosed, resolve: markClosed } = Promise.withResolvers<void>();
   let upstreamRequests = 0;
@@ -84,7 +100,7 @@ test("streams hold admission slots until the upstream closes", { timeout: 10000 
     probe.close((error) => error ? reject(error) : resolve()),
   );
 
-  const proxy = spawn(process.execPath, ["home/dot_local/libexec/executable_ollama-admission-proxy.mts"], {
+  const proxy = spawn(process.execPath, ["--import", powerMock, "home/dot_local/libexec/executable_ollama-admission-proxy.mts"], {
     env: {
       ...process.env,
       OLLAMA_PROXY_PORT: String(proxyAddress.port),
@@ -121,6 +137,26 @@ test("streams hold admission slots until the upstream closes", { timeout: 10000 
   const initialAdmission = await admission("fixture-token");
   assert.equal(initialAdmission.status, 200);
   await initialAdmission.text();
+  for (const power of ["Battery Power", "Unknown"]) {
+    writeFileSync(powerPath, power);
+    await delay(2050);
+    const denied = await admission("fixture-token");
+    assert.equal(denied.status, 503);
+    assert.deepEqual(await denied.json(), { draining: true, inFlight: 0, available: false });
+    const refused = await fetch(origin + "/api/generate", {
+      method: "POST",
+      headers: { Authorization: "Bearer fixture-token", "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "qwen2.5:7b-instruct", prompt: "fixture" }),
+    });
+    assert.equal(refused.status, 503);
+    await refused.text();
+    assert.equal(upstreamRequests, 0);
+  }
+  writeFileSync(powerPath, "AC Power");
+  await delay(2050);
+  const recoveredPower = await admission("fixture-token");
+  assert.equal(recoveredPower.status, 200);
+  await recoveredPower.text();
   const catalog = (path: string, method = "GET") => fetch(origin + path, {
     method, headers: { Authorization: "Bearer fixture-token" },
   });

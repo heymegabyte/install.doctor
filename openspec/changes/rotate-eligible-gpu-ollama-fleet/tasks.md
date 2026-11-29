@@ -406,3 +406,26 @@ budget before promoting this result to production routing.
   probe alone does not establish the hosted request budget. Keep
   hosted cold admission gated on a warmup or independently validated
   timeout policy and the private-route acceptance.
+
+- [x] Gate new gateway inference on macOS external power. The proxy
+  samples native `pmset -g batt` with a 750 ms deadline and caches
+  the result for two seconds. Battery power and unknown readings
+  deny new requests and readiness. Existing upstream streams can
+  finish and the native local Ollama API remains available. The
+  integration fixture exercised battery and unknown readings,
+  zero forwarded inference, AC recovery, and the existing stream,
+  drain, catalog, and credential cases.
+
+  On November 29 the initial activation probe returned 503 and
+  automatically restored the previous module. The exact candidate
+  then passed on a separate loopback port. A fresh drained activation
+  with bounded readiness polling reached HTTP 200 on loopback and
+  through the Mac's authenticated Tunnel while plugged in. Both
+  anonymous requests returned 401. A real approved embedding through
+  the Tunnel returned 768 dimensions. Installed SHA-256 is
+  `ba0c9859c281416253b410fb4ba21fa82072dc536e34f9543ec85bb4c57d3458`.
+  While drained, restore
+  `~/.local/state/install-doctor/ollama-admission.pre-mac-power`
+  to the live module at mode 0700 and restart the existing LaunchAgent
+  to roll back. Physical unplug, sleep, thermal and metered-network
+  transitions were not exercised.

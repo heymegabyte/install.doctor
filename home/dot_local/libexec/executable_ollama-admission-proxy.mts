@@ -8,6 +8,7 @@
  * after validating bounded JSON requests.
  */
 
+import { execFile } from "node:child_process";
 import { timingSafeEqual } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync, statSync } from "node:fs";
 import {
@@ -152,6 +153,29 @@ function isDraining(): boolean {
   } catch {
     return true;
   }
+}
+
+const powerSampleTtlMs = 2_000;
+let powerSample: { readonly available: boolean; readonly expiresAt: number } | undefined;
+let pendingPowerSample: Promise<boolean> | undefined;
+
+async function gatewayDraining(): Promise<boolean> {
+  if (isDraining()) return true;
+  if (process.platform !== "darwin") return false;
+  if (powerSample && powerSample.expiresAt > performance.now()) return !powerSample.available;
+
+  pendingPowerSample ??= new Promise<boolean>((resolve) => {
+    execFile("/usr/bin/pmset", ["-g", "batt"], {
+      encoding: "utf8", timeout: 750, maxBuffer: 4096,
+      env: { LC_ALL: "C", PATH: "/usr/bin:/bin" },
+    }, (error, stdout) => {
+      const available = !error && /^Now drawing from 'AC Power'$/m.test(stdout);
+      powerSample = { available, expiresAt: performance.now() + powerSampleTtlMs };
+      resolve(available);
+    });
+  }).finally(() => { pendingPowerSample = undefined; });
+
+  return !(await pendingPowerSample) || isDraining();
 }
 
 const approvedModelDigests = new Map<string, string>([
@@ -363,8 +387,8 @@ async function handleGatewayRequest(req: IncomingMessage, res: ServerResponse): 
   }
 
   if (path === "/admissionz" && (method === "GET" || headOnly)) {
-    const ready = !isDraining() && inFlight < maxInFlight && (await verifiedLocalInventory()) !== null;
-    const draining = isDraining();
+    const ready = !(await gatewayDraining()) && inFlight < maxInFlight && (await verifiedLocalInventory()) !== null;
+    const draining = await gatewayDraining();
     const available = ready && !draining && inFlight < maxInFlight;
     writeJsonResponse(res, available ? 200 : 503, { draining, inFlight, available }, headOnly);
     return;
@@ -379,7 +403,7 @@ async function handleGatewayRequest(req: IncomingMessage, res: ServerResponse): 
     return;
   }
 
-  if (method === "POST" && isDraining()) {
+  if (method === "POST" && await gatewayDraining()) {
     req.resume();
     writeJsonResponse(res, 503, { error: "Ollama origin is draining" }, false);
     return;
@@ -426,7 +450,7 @@ async function handleGatewayRequest(req: IncomingMessage, res: ServerResponse): 
       return;
     }
     const ready = (await verifiedLocalInventory()) !== null;
-    if (!ready || isDraining() || res.destroyed) {
+    if (!ready || (await gatewayDraining()) || res.destroyed) {
       inFlight -= 1;
       if (!res.destroyed) writeJsonResponse(res, 503, { error: "Ollama local model inventory is unavailable" }, false);
       return;
