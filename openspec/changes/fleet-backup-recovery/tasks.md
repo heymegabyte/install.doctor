@@ -607,3 +607,26 @@ systemd. For the dashboard, restore the saved `pbs-app.json.rollback-b4cea82`
 from the provisioned dashboards directory. The collector output reflects
 the latest completed scrub, not the date a timer was reconfigured.
 [Grafana rollout](https://github.com/heymegabyte/grafana.megabyte.space/commit/b4cea82).
+
+- [x] Qualify receiver-head evidence for incremental Syncoid admission.
+  On November 29 the enrolled Proxmox host used OpenZFS userspace
+  2.3.9 and kernel 2.4.2 on a disposable file-backed pool. An exact
+  `zfs get -Hp -o value written@base DATASET` read returned zero
+  immediately after the snapshot and 14,336 bytes after deleting
+  one file without creating a second snapshot. The pool and scratch
+  file were removed.
+
+  The read-only admission planner requires a write-count sample
+  tied to the selected receiver snapshot GUID. It blocks a missing
+  or different GUID or nonzero writes, including incremental resume.
+  Initial receives without a common anchor do not need this sample.
+  Collect the property and GUID together with the receiver locked
+  against writers and refresh immediately before transfer. No
+  production transfer was started or enrolled.
+
+  [OpenZFS written snapshot property](https://openzfs.github.io/openzfs-docs/man/v2.3/7/zfsprops.7.html)
+
+  A separate disposable AES-256-GCM dataset reported zero bytes
+  with its key unloaded and both `mounted=no` and `readonly=on`.
+  The receiver can therefore collect this metadata without
+  mounting or unlocking that replica.

@@ -27,7 +27,8 @@ const observation = {
   schemaVersion: 1, observationId: 'syncoid-observation-1', evidenceDigest: 'a'.repeat(64), readOnly: true,
   source: { ...endpoint('source'), mounted: true, encryption: 'native', keyLoaded: true, historyMode: 'raw' },
   destination: { ...endpoint('destination'), mounted: false, readOnly: true, encryption: 'native', keyLoaded: false, historyMode: 'raw', sizeBytes: 10_000, allocatedBytes: 1_000,
-    poolFeatures: { encryption: 'active', extensible_dataset: 'active', large_blocks: 'enabled' } },
+    poolFeatures: { encryption: 'active', extensible_dataset: 'active', large_blocks: 'enabled' },
+    anchorWrites: { snapshotGuid: 'snap-1', writtenBytes: 0 } },
   streamRequiredFeatures: ['large_blocks'],
   effectiveIdentity: identity,
   sourceSnapshots: [{ name: 'rpool/data@s1', guid: 'snap-1', createdTxg: 10 }, { name: 'rpool/data@s2', guid: 'snap-2', createdTxg: 20 }],
@@ -201,6 +202,24 @@ test('orders destination divergence by receiver-local transaction groups', () =>
   assert.ok(planSyncoidAdmission(policy, candidate).findings.some(item => item.code === 'common-anchor-missing'));
 });
 
+test('requires receiver write evidence for the exact incremental base', () => {
+  const candidate = structuredClone(observation);
+  candidate.destination.anchorWrites.writtenBytes = 14_336;
+  const changed = planSyncoidAdmission(policy, candidate);
+  assert.equal(changed.status, 'blocked');
+  assert.ok(changed.findings.some(item => item.code === 'destination-diverged'));
+  assert.equal(changed.transfer.destructiveRollback, false);
+  assert.equal(changed.transfer.destructiveTargetDeletion, false);
+
+  candidate.destination.anchorWrites = { snapshotGuid: 'snap-2', writtenBytes: 0 };
+  const wrongAnchor = planSyncoidAdmission(policy, candidate);
+  assert.ok(wrongAnchor.findings.some(item => item.code === 'receiver-head-unverified'));
+  assert.equal(wrongAnchor.status, 'blocked');
+
+  delete candidate.destination.anchorWrites;
+  assert.equal(planSyncoidAdmission(policy, candidate).status, 'blocked');
+});
+
 test('requires a receiver snapshot and allows a bookmark on the sender', () => {
   const candidate = structuredClone(observation);
   candidate.sourceSnapshots.shift();
@@ -228,6 +247,7 @@ test('requires the current receiver base and a real sender target for resume', (
   assert.ok(stale.findings.some(item => item.code === 'resume-invalid'));
 
   candidate.resumeToken.baseGuid = 'snap-2';
+  candidate.destination.anchorWrites = { snapshotGuid: 'snap-2', writtenBytes: 0 };
   assert.equal(planSyncoidAdmission(policy, candidate).status, 'ready');
   candidate.sourceSnapshots.pop();
   candidate.sourceBookmarks.push({ name: 'rpool/data#s3', guid: 'snap-3' });

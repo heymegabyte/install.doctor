@@ -70,7 +70,17 @@ export const SyncoidObservationSchema = z.strictObject({
   evidenceDigest: digest,
   readOnly: z.literal(true),
   source: EndpointSchema.extend({ mounted: z.boolean(), encryption: z.enum(['native', 'off']), keyLoaded: z.boolean(), historyMode: z.enum(['raw', 'plain', 'empty']) }),
-  destination: EndpointSchema.extend({ mounted: z.boolean(), readOnly: z.boolean(), encryption: z.enum(['native', 'off']), keyLoaded: z.boolean(), historyMode: z.enum(['raw', 'plain', 'empty']), sizeBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), allocatedBytes: bytes, poolFeatures: z.record(poolFeature, poolFeatureState).optional() }),
+  destination: EndpointSchema.extend({
+    mounted: z.boolean(),
+    readOnly: z.boolean(),
+    encryption: z.enum(['native', 'off']),
+    keyLoaded: z.boolean(),
+    historyMode: z.enum(['raw', 'plain', 'empty']),
+    sizeBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    allocatedBytes: bytes,
+    poolFeatures: z.record(poolFeature, poolFeatureState).optional(),
+    anchorWrites: z.strictObject({ snapshotGuid: id, writtenBytes: bytes }).optional(),
+  }),
   streamRequiredFeatures: z.array(poolFeature).max(128).optional(),
   effectiveIdentity: IdentitySchema,
   sourceSnapshots: z.array(SnapshotSchema).max(100_000),
@@ -96,7 +106,7 @@ export const SyncoidObservationSchema = z.strictObject({
 
 const FindingSchema = z.strictObject({
   severity: z.enum(['info', 'warning', 'blocked']),
-  code: z.enum(['endpoint-mismatch', 'identity-mismatch', 'identity-overprivileged', 'source-unavailable', 'destination-mounted', 'capacity-blocked', 'encryption-mismatch', 'history-mode-mismatch', 'stream-feature-incompatible', 'resume-invalid', 'resume-ready', 'common-anchor', 'common-anchor-missing', 'destination-diverged', 'dependency-preserved']),
+  code: z.enum(['endpoint-mismatch', 'identity-mismatch', 'identity-overprivileged', 'source-unavailable', 'destination-mounted', 'capacity-blocked', 'encryption-mismatch', 'history-mode-mismatch', 'stream-feature-incompatible', 'resume-invalid', 'resume-ready', 'common-anchor', 'common-anchor-missing', 'destination-diverged', 'receiver-head-unverified', 'dependency-preserved']),
   subject: id,
   detail: z.string().min(1).max(1_024),
 });
@@ -187,9 +197,19 @@ export function planSyncoidAdmission(policyInput: unknown, observationInput: unk
 
   let receiverBaseCurrent = false;
   if (anchor) {
-    receiverBaseCurrent = !observed.destinationSnapshots.some(snapshot =>
+    const newerSnapshot = observed.destinationSnapshots.some(snapshot =>
       snapshot.guid !== anchor.guid && snapshot.createdTxg >= anchor.createdTxg);
-    if (!receiverBaseCurrent) findings.push({ severity: 'blocked', code: 'destination-diverged', subject: observed.destination.dataset, detail: 'receiver has another snapshot not proven older than the common anchor; automatic rollback and deletion are forbidden' });
+    const anchorWrites = observed.destination.anchorWrites;
+    if (newerSnapshot) {
+      findings.push({ severity: 'blocked', code: 'destination-diverged', subject: observed.destination.dataset, detail: 'receiver has another snapshot not proven older than the common anchor; automatic rollback and deletion are forbidden' });
+    }
+    if (anchorWrites?.snapshotGuid !== anchor.guid) {
+      findings.push({ severity: 'blocked', code: 'receiver-head-unverified', subject: observed.destination.dataset, detail: 'the receiver must report written bytes relative to the exact common snapshot GUID' });
+    } else if (anchorWrites.writtenBytes > 0) {
+      findings.push({ severity: 'blocked', code: 'destination-diverged', subject: observed.destination.dataset, detail: 'receiver has writes after the common snapshot; preserve those writes and investigate before retrying' });
+    } else {
+      receiverBaseCurrent = !newerSnapshot;
+    }
   }
   for (const hold of observed.holds) findings.push({ severity: 'info', code: 'dependency-preserved', subject: hold.snapshotGuid, detail: `preserve hold tags: ${[...new Set(hold.tags)].sort().join(', ')}` });
   for (const bookmark of observed.destinationBookmarks) findings.push({ severity: 'info', code: 'dependency-preserved', subject: bookmark.name, detail: 'preserve destination bookmark as replication history' });
