@@ -10,11 +10,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, utimesSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -88,6 +89,61 @@ describe("Workstation TypeScript Daemons", () => {
       rmSync(dir, { recursive: true, force: true });
     }
     rmSync(FIXTURE_DIR, { recursive: true, force: true });
+  });
+
+  it("serves health while the startup cache scan is paused, then evicts the oldest blob", async () => {
+    const port = await allocateRandomPort();
+    const cacheDir = mkdtempSync(join(tmpdir(), "mb-proxy-prune-"));
+    tempDirs.push(cacheDir);
+    const shard = join(cacheDir, "local-proxy", "blobs", "aa");
+    const metadataShard = join(cacheDir, "local-proxy", "meta", "aa");
+    const marker = join(cacheDir, "resume");
+    mkdirSync(shard, { recursive: true });
+    mkdirSync(metadataShard, { recursive: true });
+    const digest = "a".repeat(64);
+    const older = join(shard, digest + ".bin");
+    const olderHeader = join(shard, digest + ".hdr.json");
+    const newer = join(shard, "aa" + "b".repeat(62) + ".bin");
+    const temporary = join(metadataShard, ".tmp-pending");
+    writeFileSync(older, Buffer.alloc(64));
+    writeFileSync(olderHeader, "{}");
+    writeFileSync(newer, Buffer.alloc(64));
+    writeFileSync(temporary, "pending");
+    utimesSync(older, 1, 1);
+    const pauseScan = [
+      'import fs, { access } from "node:fs/promises";',
+      'import { syncBuiltinESMExports } from "node:module";',
+      'import { setTimeout as delay } from "node:timers/promises";',
+      'const readdir = fs.readdir;',
+      'fs.readdir = async (path, ...args) => {',
+      '  if (String(path).endsWith("/blobs")) {',
+      '    while (!await access(process.env.PRUNE_TEST_MARKER).then(() => true, () => false)) await delay(20);',
+      '  }',
+      '  return readdir(path, ...args);',
+      '};',
+      'syncBuiltinESMExports();',
+    ].join("\n");
+    children.push(spawn(NODE_BIN, [
+      "--experimental-strip-types", "--import", "data:text/javascript," + encodeURIComponent(pauseScan), LOCAL_PROXY_PATH,
+    ], {
+      env: {
+        ...process.env, MEGABYTE_LOCAL_PROXY_PORT: String(port), MEGABYTE_CACHE_ROOT: cacheDir,
+        MEGABYTE_LOCAL_PROXY_MAX_BYTES: "96", PRUNE_TEST_MARKER: marker,
+      },
+      stdio: "ignore",
+    }));
+    const base = `http://127.0.0.1:${port}`;
+    await waitForHttpReady(base + "/healthz");
+    assert.equal(existsSync(older), true);
+    writeFileSync(marker, "");
+    const deadline = Date.now() + 5_000;
+    while (existsSync(olderHeader) && Date.now() < deadline) await delay(20);
+    assert.equal(existsSync(older), false);
+    assert.equal(existsSync(olderHeader), false);
+    assert.equal(existsSync(newer), true);
+    assert.equal(existsSync(temporary), true);
+    const metrics = await fetch(base + "/metrics").then((response) => response.text());
+    assert.match(metrics, /^megabyte_local_proxy_evictions_total 1$/m);
   });
 
   it("megabyte-local-proxy.ts serves /healthz, /stats, /metrics, and cargo-proxy config.json", async () => {

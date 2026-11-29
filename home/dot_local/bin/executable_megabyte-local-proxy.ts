@@ -13,15 +13,16 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
-  readdirSync,
+  lstatSync,
   readFileSync,
   renameSync,
-  rmSync,
   statSync,
   unlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { lstat, readdir, unlink } from "node:fs/promises";
+import { setImmediate as yieldToRequests } from "node:timers/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -273,24 +274,25 @@ function resolveCachePaths(baseDirectory: string, cacheKey: string): { readonly 
   };
 }
 
-function pruneLegacyMetadataBinFiles(): void {
-  try {
-    for (const shard of readdirSync(CONFIG.metadataDir)) {
-      const shardPath = join(CONFIG.metadataDir, shard);
-      let shardFiles: string[];
-      try {
-        shardFiles = readdirSync(shardPath);
-      } catch {
-        continue;
-      }
-      for (const fileName of shardFiles) {
-        if (!fileName.endsWith(".json")) {
-          rmSync(join(shardPath, fileName), { force: true });
-        }
+async function* cacheBlobPaths(directory: string): AsyncGenerator<string> {
+  const shards = await readdir(directory, { withFileTypes: true });
+  for (const shard of shards) {
+    if (!shard.isDirectory() || !/^[a-f0-9]{2}$/.test(shard.name)) {
+      continue;
+    }
+    const shardPath = join(directory, shard.name);
+    const files = await readdir(shardPath, { withFileTypes: true }).catch(() => []);
+    for (const file of files) {
+      if (file.isFile() && file.name.startsWith(shard.name) && /^[a-f0-9]{64}\.bin$/.test(file.name)) {
+        yield join(shardPath, file.name);
       }
     }
-  } catch {
-    // Metadata cleanup is best-effort and never blocks proxy traffic.
+  }
+}
+
+async function pruneLegacyMetadataBinFiles(): Promise<void> {
+  for await (const blobPath of cacheBlobPaths(CONFIG.metadataDir)) {
+    await unlink(blobPath).catch(() => undefined);
   }
 }
 
@@ -310,63 +312,63 @@ function writeAtomically(targetPath: string, payload: Buffer): void {
   }
 }
 
-function pruneBlobCacheIfOverBudget(): void {
-  try {
-    interface BlobFileDescriptor {
-      readonly blobPath: string;
-      readonly headerPath: string;
-      readonly sizeBytes: number;
-      readonly mtimeMs: number;
+async function pruneBlobCacheIfOverBudget(): Promise<void> {
+  const entries = [];
+  let totalBytes = 0;
+  for await (const blobPath of cacheBlobPaths(CONFIG.blobsDir)) {
+    const recorded = await lstat(blobPath).catch(() => undefined);
+    if (recorded?.isFile()) {
+      totalBytes += recorded.size;
+      entries.push({ blobPath, recorded });
     }
-    const entries: BlobFileDescriptor[] = [];
-    let totalBytes = 0;
+  }
+  if (totalBytes <= CONFIG.maxCacheBytes) {
+    return;
+  }
 
-    for (const shard of readdirSync(CONFIG.blobsDir)) {
-      const shardPath = join(CONFIG.blobsDir, shard);
-      let shardFiles: string[];
-      try {
-        shardFiles = readdirSync(shardPath);
-      } catch {
+  const targetBytes = Math.floor(CONFIG.maxCacheBytes * 0.85);
+  entries.sort((a, b) => a.recorded.mtimeMs - b.recorded.mtimeMs);
+  for (const { blobPath, recorded } of entries) {
+    if (totalBytes <= targetBytes) {
+      break;
+    }
+    await yieldToRequests();
+    try {
+      // Keep the revision check and both removals in one event-loop turn.
+      const current = lstatSync(blobPath);
+      if (current.dev !== recorded.dev || current.ino !== recorded.ino ||
+          current.mtimeMs !== recorded.mtimeMs || current.size !== recorded.size) {
         continue;
       }
-      for (const fileName of shardFiles) {
-        if (!fileName.endsWith(".bin")) {
-          continue;
-        }
-        const blobPath = join(shardPath, fileName);
-        try {
-          const st = statSync(blobPath);
-          totalBytes += st.size;
-          entries.push({
-            blobPath,
-            headerPath: blobPath.slice(0, -4) + ".hdr.json",
-            sizeBytes: st.size,
-            mtimeMs: st.mtimeMs,
-          });
-        } catch {
-          // Ignore concurrent unlink.
-        }
-      }
-    }
-
-    if (totalBytes <= CONFIG.maxCacheBytes) {
-      return;
-    }
-
-    const targetBytes = Math.floor(CONFIG.maxCacheBytes * 0.85);
-    entries.sort((a, b) => a.mtimeMs - b.mtimeMs);
-    for (const entry of entries) {
-      if (totalBytes <= targetBytes) {
-        break;
-      }
-      rmSync(entry.blobPath, { force: true });
-      rmSync(entry.headerPath, { force: true });
-      totalBytes -= entry.sizeBytes;
+      unlinkSync(blobPath);
+      totalBytes -= recorded.size;
       COUNTERS.evictions_total += 1;
+      unlinkSync(blobPath.slice(0, -4) + ".hdr.json");
+    } catch {
+      // An entry can disappear while the catalog is being scanned.
     }
-  } catch {
-    // Cache pruning is best-effort and never blocks proxy traffic.
   }
+}
+
+let pruneRunning = false;
+let prunePending = false;
+
+function requestCachePrune(): void {
+  prunePending = true;
+  if (pruneRunning) {
+    return;
+  }
+  pruneRunning = true;
+  void (async () => {
+    try {
+      while (prunePending) {
+        prunePending = false;
+        await pruneBlobCacheIfOverBudget().catch(() => undefined);
+      }
+    } finally {
+      pruneRunning = false;
+    }
+  })();
 }
 
 function rewriteRegistryMetadata(
@@ -1007,7 +1009,7 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
           writesSinceLastPrune += 1;
           if (writesSinceLastPrune >= 25) {
             writesSinceLastPrune = 0;
-            pruneBlobCacheIfOverBudget();
+            requestCachePrune();
           }
         }
         recordProxyOutcome(candidate.tag, repositoryName, rewrittenPayload.byteLength);
@@ -1056,6 +1058,6 @@ const server = createServer((req, res) => {
 });
 
 server.listen(CONFIG.port, CONFIG.host, () => {
-  pruneLegacyMetadataBinFiles();
-  pruneBlobCacheIfOverBudget();
+  void pruneLegacyMetadataBinFiles().catch(() => undefined);
+  requestCachePrune();
 });
