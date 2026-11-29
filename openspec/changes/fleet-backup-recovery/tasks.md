@@ -403,3 +403,15 @@ manual review. Cross-pool numeric comparisons are excluded.
   candidate reached a WebSocket handshake error on November 28.
   Its target credentials stayed scoped to Zen. The installed
   Zen helper was not changed.
+
+### Warm and verify a native snapshot before private capture
+
+- [x] Add a read-only Linux OpenZFS source helper that checks the
+  configured mount and required file, selects the latest hourly
+  snapshot within two hours, and opens a required immutable file
+  before a consumer enters its private mount namespace. On
+  November 29 UTC, Omen returned the exact current snapshot and
+  rejected wrong dataset and parent-traversal inputs. No upload or
+  snapshot creation is performed by the helper.
+- [ ] Adopt the shared helper in the Omen scheduled writer and verify
+  a completed service run with the deployed revision.

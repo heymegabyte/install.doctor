@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export LC_ALL=C
+
+fail() {
+  printf '%s\n' "$1" >&2
+  exit 1
+}
+
+if (( $# != 3 )); then
+  printf 'Usage: zfs-backup-source <dataset> <mountpoint> <required-relative-file>\n' >&2
+  exit 2
+fi
+dataset=$1
+mountpoint=$2
+relative=$3
+[[ "$(uname -s)" == Linux ]] || fail 'The source check requires Linux OpenZFS.'
+[[ "$dataset" =~ ^[A-Za-z][A-Za-z0-9_.:-]*(/[A-Za-z0-9_.:-]+)*$ ]] ||
+  fail 'Invalid source dataset name.'
+[[ "$mountpoint" == /* && "$(realpath -e -- "$mountpoint")" == "$mountpoint" ]] ||
+  fail 'The source mountpoint must be an absolute canonical directory.'
+[[ "$relative" =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ && "/$relative/" != *'/../'* &&
+   "/$relative/" != *'/./'* && "/$relative/" != *'/.zfs/'* ]] ||
+  fail 'Invalid required relative file.'
+[[ "$(findmnt -M "$mountpoint" -n -o SOURCE,FSTYPE)" == "$dataset zfs" ]] ||
+  fail 'The source mountpoint does not match the configured ZFS dataset.'
+live="${mountpoint%/}/$relative"
+[[ -f "$live" && "$(realpath -e -- "$live")" == "$live" &&
+   "$(findmnt -T "$live" -n -o SOURCE,FSTYPE)" == "$dataset zfs" ]] ||
+  fail 'The required live file cannot establish source ownership.'
+
+inventory=$(zfs list -H -p -d 1 -t snapshot -o name,creation -S creation "$dataset")
+candidate=$(awk -v prefix="$dataset@" '
+  index($1, prefix) == 1 &&
+  substr($1, length(prefix) + 1) ~ /^autosnap_[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}:[0-9]{2}:[0-9]{2}_hourly$/ {
+    print $1, $2
+    exit
+  }' <<< "$inventory")
+read -r snapshot created <<< "$candidate"
+now=$(date +%s)
+[[ "$created" =~ ^[0-9]{1,15}$ ]] && (( now >= created && now - created <= 7200 )) ||
+  fail 'No source snapshot is both hourly and newer than two hours.'
+tag=${snapshot#*@}
+captured="${mountpoint%/}/.zfs/snapshot/$tag/$relative"
+[[ -f "$captured" && -s "$captured" && "$(realpath -e -- "$captured")" == "$captured" ]] &&
+  head -c 1 -- "$captured" >/dev/null ||
+  fail 'The required file is missing or unreadable in the selected snapshot.'
+printf '%s\n' "$snapshot"
