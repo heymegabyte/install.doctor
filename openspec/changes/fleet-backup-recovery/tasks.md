@@ -448,3 +448,9 @@ manual review. Cross-pool numeric comparisons are excluded.
   produced a warning at 1,575 seconds against the five-minute diagnostic
   budget. The finding measures exporter progress; destination replay and
   independent Loki delivery verification remain open.
+
+- [x] Exercise native historical and current backup restore from a
+  passphrase-encrypted disposable catalog without the original sources
+  or network. Both Restic snapshot digests matched and the current
+  password was denied against the historical repository. Production
+  password custody and native production restores remain open.

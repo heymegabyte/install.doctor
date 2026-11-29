@@ -175,3 +175,21 @@ Require a separate successful encrypted capture, failed wrong-key
 restore, and successful correct-key restore before activation.
 
 [Proxmox client encryption and recovery](https://pbs.proxmox.com/docs/backup-client.html#encryption)
+
+### Isolated native Restic recovery fixture, November 29
+
+Restic 0.19.1 created two disposable encrypted repositories with
+independent synthetic passwords and exact snapshot IDs. The age 1.3.1
+package carried both historical and current entries. Originals and
+plaintext provisioning copies were removed before restore.
+
+The macOS rescue process ran under a network-deny sandbox. It checked
+both ciphertext hashes, decrypted the passphrase-protected identity
+and catalog, and validated exact catalog coverage. Restic restored both
+snapshots with content verification. Both restored digests matched the
+original. The current password failed to open the historical repository
+with native exit status 12. Fixture artifacts were removed afterward.
+
+This drill used disposable local repositories. The approved production
+password, independent R2 access, and native historical PBS restore
+remain separate production prerequisites.
