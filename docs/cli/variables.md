@@ -45,7 +45,7 @@ Optional runtimes and integrations are lazy by default. Selecting software does 
 | `INSTALL_DOCTOR_LITELLM_ENROLL` | `0` | Verify the managed Ollama origin on an already-enrolled host. Fleet registration runs on the authorized controller. |
 | `INSTALL_DOCTOR_CUA_DRIVER` | `0` | Install the pinned Cua Driver runtime if absent and configure native user startup on an active local desktop owned by the provisioning user. Use the hook's `--check-session` for a read-only applicability check. Register desktop tools and skills separately in explicitly authorized agent harnesses. |
 | `INSTALL_DOCTOR_KASMVNC` | `0` | Configure and optionally start the loopback KasmVNC desktop bridge. |
-| `INSTALL_DOCTOR_NEXUS_CACHE` | `0` | Configure the local proxy and Nexus package-cache integration. |
+| `INSTALL_DOCTOR_NEXUS_CACHE` | `0` | Configure package clients after the managed local proxy reports the expected Nexus route. Apply the managed executable and native service first. |
 | `INSTALL_DOCTOR_GITOMATIC` | `0` | Enable the automatic repository synchronization service. |
 | `INSTALL_DOCTOR_CLOUDFLARED_ENROLL` | `0` | Enroll this host and start its approved Cloudflare Tunnel service. |
 

@@ -53,5 +53,15 @@ else
   pass "default-disabled hooks create no local state"
 fi
 
+# Explicit selection must not synthesize a replacement proxy or package routes.
+nexus_hook="$ROOT/home/dot_local/bin/post-installx/executable_post-nexus-cache.sh"
+status=0
+HOME="$TMP/nexus-home" INSTALL_DOCTOR_NEXUS_CACHE=1 bash "$nexus_hook" >/dev/null 2>&1 || status=$?
+if [[ $status == 20 && ! -e "$TMP/nexus-home" ]]; then
+  pass "selected Nexus hook requires managed proxy artifacts before writing client settings"
+else
+  fail "selected Nexus hook mutated state without its managed proxy"
+fi
+
 printf 'lazy-runtime-policy: %d passed, %d failed\n' "$P" "$F"
 [ "$F" -eq 0 ]

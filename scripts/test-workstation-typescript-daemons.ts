@@ -33,11 +33,7 @@ function extractHeredoc(scriptPath: string, pattern: RegExp, outputName: string)
 const FIXTURE_DIR = mkdtempSync(join(tmpdir(), "workstation-daemons-"));
 const LOCAL_PROXY_PATH = join(REPO_ROOT, "home/dot_local/bin/executable_megabyte-local-proxy.ts");
 const DOCTOR_PATH = join(REPO_ROOT, "home/dot_local/bin/executable_workstation-doctor.ts");
-const OLLAMA_PROXY_PATH = extractHeredoc(
-  join(REPO_ROOT, "home/dot_local/bin/post-installx/executable_post-litellm-enroll.sh"),
-  /cat <<'TSEOF' > "\$HOME\/\.local\/bin\/ollama-auth-proxy\.ts"\n([\s\S]*?)\nTSEOF/,
-  "ollama-auth-proxy.ts",
-);
+const OLLAMA_PROXY_PATH = join(REPO_ROOT, "home/dot_local/libexec/executable_ollama-admission-proxy.mts");
 const HW_EXPORTER_PATH = extractHeredoc(
   join(REPO_ROOT, "home/dot_local/bin/post-installx/executable_post-workstation.sh"),
   /cat > "\$TMP_DIR\/workstation-hw-exporter\.ts" <<'TSEOF'\n([\s\S]*?)\nTSEOF/,
