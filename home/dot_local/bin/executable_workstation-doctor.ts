@@ -77,6 +77,41 @@ async function fetchJsonEndpoint(
   }
 }
 
+async function checkAlloyDelivery(): Promise<DiagnosticFinding> {
+  const finding = {
+    id: "grafana-alloy-remote-write-freshness",
+    severity: "warning",
+    summary: "Alloy Prometheus remote-write queues sent a recent sample",
+  } as const;
+  const maxAgeSeconds = 300;
+  try {
+    const response = await fetch("http://127.0.0.1:12345/metrics", {
+      signal: AbortSignal.timeout(2_500),
+      redirect: "error",
+    });
+    if (!response.ok) {
+      return { ...finding, passed: false, detail: `metrics HTTP ${response.status}` };
+    }
+
+    const metrics = await response.text();
+    const samples = Array.from(metrics.matchAll(
+      /^prometheus_remote_storage_queue_highest_sent_timestamp_seconds(?:\{[^\r\n]*\})?[ \t]+(\S+)[ \t]*\r?$/gm,
+    ), (match) => Number(match[1]));
+    const now = Date.now() / 1000;
+    if (!samples.length || samples.some((value) => !Number.isFinite(value) || value <= 0 || value > now)) {
+      return { ...finding, passed: false, detail: "missing or invalid successful-send timestamps" };
+    }
+    const oldestAge = Math.ceil(now - Math.min(...samples));
+    return {
+      ...finding,
+      passed: oldestAge <= maxAgeSeconds,
+      detail: `queues=${samples.length}, oldestSendAgeSeconds=${oldestAge}, budgetSeconds=${maxAgeSeconds}`,
+    };
+  } catch {
+    return { ...finding, passed: false, detail: "collector metrics unavailable" };
+  }
+}
+
 async function fetchStatusCode(url: string, timeoutMs = 2_500): Promise<number> {
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
@@ -140,6 +175,10 @@ async function checkSharedRuntimeServices(findings: DiagnosticFinding[]): Promis
     summary: "Grafana Alloy (:12345/-/ready) reporting ready",
     detail: `status=${alloyStatus}`,
   });
+
+  if (alloyStatus === 200 && platform() === "linux") {
+    findings.push(await checkAlloyDelivery());
+  }
 
   if (commandExists("ollama")) {
     const ollamaVersion = await fetchStatusCode("http://127.0.0.1:11434/api/version");

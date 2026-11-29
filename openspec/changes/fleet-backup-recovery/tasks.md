@@ -439,3 +439,12 @@ manual review. Cross-pool numeric comparisons are excluded.
 - [ ] Issue distinct scoped host credentials and PBS data keys, test
   correct-key and wrong-key recovery with both host identities, then
   activate new captures per host without changing historical backups.
+
+### Local observability diagnostics
+
+- [x] Report a distinct workstation-doctor warning when a ready Linux Alloy
+  collector has missing, invalid, or stale Prometheus successful-send times.
+  Seven fixture cases passed. On November 29 UTC, Legion's live metrics
+  produced a warning at 1,575 seconds against the five-minute diagnostic
+  budget. The finding measures exporter progress; destination replay and
+  independent Loki delivery verification remain open.
