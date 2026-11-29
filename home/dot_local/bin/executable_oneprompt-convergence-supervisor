@@ -29,6 +29,11 @@ read_config() {
   # shellcheck disable=SC1090,SC1091,SC2154
   . "$config_root/config"
 }
+require_clean_checkout() {
+  local observed
+  observed="$(git -C "$1" status --porcelain=v1 --untracked-files=all --ignore-submodules=none)" || die "unable to verify OnePrompt source checkout"
+  test -z "$observed" || die "OnePrompt source checkout has uncommitted changes"
+}
 definition_path_for() { if test "$1" = launchd; then printf '%s/Library/LaunchAgents/%s.plist\n' "$HOME" "$logical_identity"; else printf '%s/.config/systemd/user/%s.service\n' "$HOME" "$logical_identity"; fi; }
 legacy_definition_for() { if test "$1" = launchd; then printf '%s/Library/LaunchAgents/%s.plist\n' "$HOME" "$legacy_identity"; else printf '%s/.config/systemd/user/oneprompt-convergence.service\n' "$HOME"; fi; }
 timer_path() { printf '%s/.config/systemd/user/%s.timer\n' "$HOME" "$logical_identity"; }
@@ -49,6 +54,7 @@ verify_artifacts() {
   read_config
   test ! -e "$(legacy_definition_for "$configured_manager")" || die "competing legacy service definition exists"
   test "$(repo_revision "$configured_repo")" = "$configured_revision" || die "OnePrompt repository revision drift"
+  require_clean_checkout "$configured_repo"
   test "$(sha256 "$configured_machine")" = "$configured_machine_sha256" || die "machine-interface digest drift"
   test "$configured_package_name" = "$package_name" || die "shared package name drift"
   test "$configured_package_version" = "$package_version" || die "shared package version drift"
@@ -59,12 +65,14 @@ verify_artifacts() {
 }
 
 render_definition() {
-  local manager_name="$1" repo="$2" worker="$3" definition="$4" node_path
+  local manager_name="$1" repo="$2" definition="$3" node_path adapter
   node_path="$(dirname "$(command -v node)"):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  adapter="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
+  validate_path "$adapter"
   if test "$manager_name" = launchd; then
     write_atomic "$definition" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>Label</key><string>$logical_identity</string><key>ProgramArguments</key><array><string>$(command -v node)</string><string>$worker</string></array><key>WorkingDirectory</key><string>$repo</string><key>EnvironmentVariables</key><dict><key>HOME</key><string>$HOME</string><key>PATH</key><string>$node_path</string><key>ONEPROMPT_CONVERGENCE_STATE_DIR</key><string>$state_root</string></dict><key>RunAtLoad</key><false/><key>KeepAlive</key><false/><key>StartInterval</key><integer>900</integer><key>StandardOutPath</key><string>$log_file</string><key>StandardErrorPath</key><string>$log_file</string></dict></plist>
+<plist version="1.0"><dict><key>Label</key><string>$logical_identity</string><key>ProgramArguments</key><array><string>$adapter</string><string>run</string></array><key>WorkingDirectory</key><string>$repo</string><key>EnvironmentVariables</key><dict><key>HOME</key><string>$HOME</string><key>PATH</key><string>$node_path</string><key>ONEPROMPT_CONVERGENCE_STATE_DIR</key><string>$state_root</string></dict><key>RunAtLoad</key><false/><key>KeepAlive</key><false/><key>StartInterval</key><integer>900</integer><key>StandardOutPath</key><string>$log_file</string><key>StandardErrorPath</key><string>$log_file</string></dict></plist>
 EOF
   else
     write_atomic "$definition" <<EOF
@@ -73,7 +81,8 @@ Description=OnePrompt bounded convergence controller
 [Service]
 Type=exec
 WorkingDirectory=$repo
-ExecStart=$(command -v node) $worker
+ExecStart="$adapter" run
+Environment="PATH=$node_path"
 Environment=ONEPROMPT_CONVERGENCE_STATE_DIR=$state_root
 Restart=no
 TimeoutStopSec=3
@@ -101,6 +110,7 @@ install_service() {
   test "$expected_revision" = "$oneprompt_revision" || die "unsupported OnePrompt revision"
   repo="$(canonical_repo "$repo_arg")"; validate_path "$machine_arg"; machine_arg="$(cd "$(dirname "$machine_arg")" && pwd -P)/$(basename "$machine_arg")"; test -x "$machine_arg" || die "machine interface is not executable"
   observed_revision="$(repo_revision "$repo")"; test "$observed_revision" = "$expected_revision" || die "requested revision does not match checkout"
+  require_clean_checkout "$repo"
   worker="$repo/scripts/convergence-worker.mjs"; test -f "$worker" || die "worker is missing: $worker"
   service_manager="$(manager)"; case "$service_manager" in launchd|systemd) ;; *) die "no supported user service manager";; esac
   definition="$(definition_path_for "$service_manager")"; legacy="$(legacy_definition_for "$service_manager")"
@@ -139,7 +149,7 @@ install_service() {
   node "$repo/scripts/verify-convergence-artifact.mjs" >/dev/null || die "requested shared artifact failed repository verification"
   configured_machine="$machine_arg"; machine_call install >/dev/null
   if test -r "$config_root/config" && manager_loaded; then manager_stop; fi
-  render_definition "$service_manager" "$repo" "$worker" "$definition"
+  render_definition "$service_manager" "$repo" "$definition"
   machine_hash="$(sha256 "$machine_arg")"; definition_hash="$(sha256 "$definition")"
   write_atomic "$config_root/config" <<EOF
 configured_repo='$repo'
@@ -165,6 +175,7 @@ EOF
 
 status_service() {
   read_config; local controller manager_state compatible=true
+  require_clean_checkout "$configured_repo"
   controller="$(machine_call status)" || exit $?
   if manager_active; then
     manager_state=active
@@ -189,7 +200,7 @@ stop_service() { read_config; machine_call stop >/dev/null; manager_stop; }
 start_service() { verify_artifacts; local s; s="$(machine_call status)"; node -e 'const s=JSON.parse(process.argv[1]); if(s.desiredMode!=="running") process.exit(1)' "$s" || die "durable intent is not running; use resume"; manager_start; }
 resume_service() { verify_artifacts; machine_call resume >/dev/null; manager_start; }
 verify_service() { verify_artifacts; machine_call verify >/dev/null; printf 'verified %s (%s)\n' "$logical_identity" "$configured_manager"; }
-run_worker() { verify_artifacts; exec node "$configured_repo/scripts/convergence-worker.mjs"; }
+run_worker() { verify_artifacts; cd "$configured_repo"; exec node "$configured_repo/scripts/convergence-worker.mjs"; }
 
 adopt_plan() {
   local m legacy canonical

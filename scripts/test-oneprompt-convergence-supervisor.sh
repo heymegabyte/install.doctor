@@ -57,6 +57,7 @@ pass 'install upgrades an intact managed definition to the requested exact artif
 REPIN_REPO="$TMP/oneprompt-repin"
 git clone --quiet --shared "$REPO" "$REPIN_REPO"
 git -C "$REPIN_REPO" checkout --quiet --detach "$REVISION"
+printf '\n/node_modules\n' >>"$REPIN_REPO/.git/info/exclude"
 ln -s "$REPO/node_modules" "$REPIN_REPO/node_modules"
 REPIN_REPO="$(cd "$REPIN_REPO" && pwd -P)"
 REPIN_MACHINE="$REPIN_REPO/scripts/convergence-machine.mjs"
@@ -69,6 +70,21 @@ test -r "$repin_bundle/manifest.json" || fail repin-recovery-bundle
 node -e 'const x=require(process.argv[1]);if(x.kind!=="repository-repin"||x.previousRepo!==process.argv[2]||x.nextRepo!==process.argv[3])process.exit(1)' "$repin_bundle/manifest.json" "$REPO" "$REPIN_REPO" || fail repin-manifest
 REPO="$REPIN_REPO"; MACHINE="$REPIN_MACHINE"
 pass 'explicit inactive repository repin is recoverable and rewrites the canonical definition'
+: >"$CALLS"
+printf '\n// synthetic uncommitted worker change\n' >>"$REPO/scripts/convergence-worker.mjs"
+if run_tool verify >/dev/null 2>&1; then fail dirty-checkout-verify; fi
+if run_tool status >/dev/null 2>&1; then fail dirty-checkout-status; fi
+if run_tool install --repo "$REPO" --machine-interface "$MACHINE" --revision "$REVISION" >/dev/null 2>&1; then fail dirty-checkout-install; fi
+if run_tool run >/dev/null 2>&1; then fail dirty-checkout-run; fi
+! grep -Eq 'bootstrap|kickstart|bootout' "$CALLS" || fail dirty-checkout-manager-call
+git -C "$REPO" restore -- scripts/convergence-worker.mjs
+touch "$REPO/untracked-source.mjs"
+if run_tool verify >/dev/null 2>&1; then fail untracked-checkout-verify; fi
+rm "$REPO/untracked-source.mjs"
+run_tool verify >/dev/null
+plutil -extract ProgramArguments.0 raw "$PLIST" | grep -Fxq "$TOOL" || fail scheduled-adapter-entry
+plutil -extract ProgramArguments.1 raw "$PLIST" | grep -Fxq run || fail scheduled-adapter-guard
+pass 'tracked and untracked drift block supervisor code execution and scheduled launches reverify source'
 : >"$CALLS"
 
 LEGACY_PLIST="$HOME_DIR/Library/LaunchAgents/com.heymegabyte.oneprompt-convergence.plist"
