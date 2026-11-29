@@ -297,3 +297,13 @@ No origin restart or gateway registration was required for adoption.
   model. The macOS loopback canary against native Ollama listed only the
   selected embedding model on both routes. Adoption by the managed services
   and the hosted route remain separate verification.
+
+  The enrolled Mac adopted revision `380630e4` after reporting no
+  admitted requests or loaded models. The installed module SHA-256 is
+  `0b3e4a3d50ed50109eecce064f1442712f8aff8106d6590db194cb71cd656d53`.
+  Local and Cloudflare authenticated native and OpenAI model lists
+  both returned the approved two-model subset. Anonymous lists
+  returned 401. Admission reopened and a real authenticated edge
+  embedding returned 768 dimensions. The local rollback file is
+  `~/.local/state/install-doctor/ollama-admission.pre-380630e4`.
+  Linux adoption and hosted LiteLLM access remain open.
