@@ -67,10 +67,13 @@ documents passphrase-encrypted identity files and their prompt.
 [age manual](https://github.com/FiloSottile/age/blob/v1.3.1/doc/age.1.ronn)
 
 In an isolated recovery environment, verify the ciphertext against the
-approved record, then decrypt to protected volatile storage:
+approved record. Load the two expected SHA-256 digests from that
+independent record, stage the package in a private directory, and run
+the preflight before decrypting into protected volatile storage:
 
 ```sh
 umask 077
+bash scripts/verify-offline-recovery-package.sh . "$expected_identity_sha256" "$expected_catalog_sha256"
 age -d -i identity.age -o recovered-catalog.json catalog.age
 bash scripts/validate-offline-recovery-catalog.sh --require-coverage requirements.json < recovered-catalog.json
 ```

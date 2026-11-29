@@ -454,3 +454,9 @@ manual review. Cross-pool numeric comparisons are excluded.
   or network. Both Restic snapshot digests matched and the current
   password was denied against the historical repository. Production
   password custody and native production restores remain open.
+
+- [x] Verify encrypted identity and catalog SHA-256 digests against
+  explicit independently recorded values before decryption. The
+  synthetic preflight passed on macOS and Legion Linux. Swapped pins,
+  tampered ciphertext, a missing file, a symlink and a malformed pin
+  were rejected. Production custody remains open.
