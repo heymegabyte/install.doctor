@@ -190,7 +190,7 @@ for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
 done
 
 # 4. npm / pnpm / yarn / bun (both ~/.npmrc and XDG ~/.config/npm/npmrc).
-#    Keep the pnpm-only store setting in pnpm's own configuration.
+#    Keep client-specific settings in each client's own configuration.
 for npmrc_target in "$HOME/.npmrc" "$HOME/.config/npm/npmrc"; do
   backup_if_exists "$npmrc_target"
   touch "$npmrc_target"
@@ -204,6 +204,42 @@ filtered.push("registry=" + reg, "cache=" + cache);
 fs.writeFileSync(file, filtered.join("\n") + "\n");
 ' "$npmrc_target" "${LOCAL_PROXY_BASE}/repository/npm-group/" "${CACHE_ROOT}/packages/npm" || log_warn "npmrc update skipped for $npmrc_target"
 done
+
+yarn_version=$(yarn --version 2>/dev/null || true)
+if [[ "$yarn_version" =~ ^1\.[0-9]+\.[0-9]+ ]]; then
+  "$NODE_BIN" -e '
+const fs = require("node:fs");
+const path = require("node:path");
+const [file, registry, cache] = process.argv.slice(1);
+const current = fs.lstatSync(file, { throwIfNoEntry: false });
+if (current && !current.isFile()) throw new Error("Expected a regular Yarn Classic configuration file");
+const source = current ? fs.readFileSync(file, "utf8") : "";
+const rows = [];
+if (!/^\s*(?:registry|"registry")\s+/m.test(source)) rows.push("registry " + JSON.stringify(registry));
+if (!/^\s*(?:cache-folder|"cache-folder")\s+/m.test(source)) rows.push("cache-folder " + JSON.stringify(cache));
+if (rows.length === 0) process.exit(0);
+const directory = fs.mkdtempSync(path.join(path.dirname(file), ".yarnrc-"));
+const candidate = path.join(directory, "config");
+try {
+  const updated = source + (source && !source.endsWith("\n") ? "\n" : "") + rows.join("\n") + "\n";
+  fs.writeFileSync(candidate, updated, { mode: current ? current.mode & 0o777 : 0o600, flag: "wx" });
+  if (current) {
+    const latest = fs.lstatSync(file);
+    if (!latest.isFile() || latest.ino !== current.ino || fs.readFileSync(file, "utf8") !== source) {
+      throw new Error("Yarn Classic configuration changed");
+    }
+    fs.chmodSync(candidate, current.mode & 0o777);
+    fs.renameSync(candidate, file);
+  } else {
+    fs.linkSync(candidate, file);
+  }
+} finally {
+  if (fs.existsSync(candidate)) fs.unlinkSync(candidate);
+  fs.rmdirSync(directory);
+}
+' "$HOME/.yarnrc" "${LOCAL_PROXY_BASE}/repository/npm-group/" "${CACHE_ROOT}/packages/yarn" ||
+    log_warn "Yarn Classic configuration update skipped"
+fi
 
 pnpm_version=$(pnpm --version 2>/dev/null || true)
 if [[ "$pnpm_version" =~ ^([0-9]+)\. ]] && (( BASH_REMATCH[1] >= 12 )); then
