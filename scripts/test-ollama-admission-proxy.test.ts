@@ -36,6 +36,11 @@ test("streams hold admission slots until the upstream closes", { timeout: 10000 
       return;
     }
     upstreamRequests += 1;
+    for (const header of ["authorization", "x-ollama-token", "cf-access-client-secret",
+      "cf-access-jwt-assertion", "cookie", "x-forwarded-for"]) {
+      assert.equal(request.headers[header], undefined, header);
+    }
+    if (upstreamRequests === 1) assert.equal(request.headers.accept, "application/x-ndjson");
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString());
@@ -214,7 +219,15 @@ test("streams hold admission slots until the upstream closes", { timeout: 10000 
 
   const generate = (signal: AbortSignal, num_ctx = 65536, keep_alive: number | string = "1h15m") => fetch(`${origin}/api/generate`, {
     method: "POST",
-    headers: { Authorization: "Bearer fixture-token" },
+    headers: {
+      Authorization: "Bearer fixture-token",
+      Accept: "application/x-ndjson",
+      "CF-Access-Client-Secret": "synthetic-edge-secret",
+      "Cf-Access-Jwt-Assertion": "synthetic-edge-assertion",
+      Cookie: "fixture=synthetic",
+      "X-Ollama-Token": "synthetic-secondary-token",
+      "X-Forwarded-For": "192.0.2.25",
+    },
     body: JSON.stringify({ model: "qwen2.5:7b-instruct", keep_alive, options: { num_ctx, temperature: 0 } }),
     signal,
   });

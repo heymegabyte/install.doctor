@@ -122,22 +122,12 @@ function writeJsonResponse(
 }
 
 function buildForwardedHeaders(incoming: IncomingHttpHeaders): Record<string, string | string[]> {
-  const stripped = new Set([
-    "host",
-    "authorization",
-    "x-ollama-token",
-    "connection",
-    "keep-alive",
-  ]);
   const forwarded: Record<string, string | string[]> = {
     Host: `${CONFIG.upstreamHost}:${CONFIG.upstreamPort}`,
   };
-  for (const [key, value] of Object.entries(incoming)) {
-    if (value === undefined || stripped.has(key.toLowerCase())) {
-      continue;
-    }
-    forwarded[key] = value;
-  }
+  // Origin and edge credentials terminate here. Ollama needs only response negotiation;
+  // validated POST bodies get their own content type and length.
+  if (typeof incoming.accept === "string") forwarded.Accept = incoming.accept;
   return forwarded;
 }
 
@@ -419,8 +409,6 @@ async function handleGatewayRequest(req: IncomingMessage, res: ServerResponse): 
       if (!res.destroyed) writeJsonResponse(res, 503, { error: "Ollama local model inventory is unavailable" }, false);
       return;
     }
-    delete headers["transfer-encoding"];
-    delete headers["content-encoding"];
     headers["content-length"] = String(body.length);
     headers["content-type"] = "application/json";
   }

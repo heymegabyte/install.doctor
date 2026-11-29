@@ -61,3 +61,13 @@ and retain the existing swap-usage fallback when the signal is unavailable.
 
 - **WHEN** Linux has allocated swap and a valid full pressure measurement below 1.00 percent
 - **THEN** swap allocation alone does not stop provisioning and the other eligibility checks still apply
+
+### Requirement: Terminate upstream credentials at the Ollama origin proxy
+
+The managed proxy SHALL forward only its fixed upstream host header,
+the caller's response negotiation, and headers for the validated JSON body.
+
+#### Scenario: Authenticated request includes edge or session headers
+
+- **WHEN** a valid Ollama request includes Cloudflare Access credentials, a cookie, or forwarding headers
+- **THEN** the native Ollama upstream receives only the permitted headers and the validated request body

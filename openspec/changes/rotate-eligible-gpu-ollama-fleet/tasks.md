@@ -264,3 +264,8 @@ No origin restart or gateway registration was required for adoption.
   private namespace. It returned a 768-dimensional embedding with
   all model data in VRAM and the child inherited enforcement. The
   reusable artifact changes only that profile's name and peer label.
+
+- [x] Terminate credentials at the native origin proxy. The streaming
+  fixture confirms that synthetic Cloudflare credentials, secondary
+  Ollama credentials, cookies, and a client address never reach the
+  upstream while response negotiation and streaming still work.
