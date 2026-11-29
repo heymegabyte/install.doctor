@@ -482,3 +482,18 @@ manual review. Cross-pool numeric comparisons are excluded.
   unmounted. The same key was denied for an out-of-scope dataset.
   Cleanup removed the fixture key, datasets and listener. The
   cross-host receiver and resume-token authorization remain open.
+
+- [x] Bind remote resume tokens to the pinned dataset. On November 29,
+  the Legion OpenZFS canary decoded the token with native `zstream`,
+  checked the live target snapshot GUID, and required the incremental
+  base GUID to be present as a snapshot or bookmark in the pinned
+  dataset. A restricted SSH session resumed an interrupted initial
+  stream. Native Syncoid 2.3.0 over that same SSH transport resumed
+  an interrupted incremental stream. The snapshot GUIDs matched,
+  both encrypted targets stayed unmounted, and both tokens cleared.
+  The same SSH key refused a valid token for a child dataset without
+  writing stream bytes. Fixture datasets and keys were removed.
+  This was an isolated same-host transport test. Production
+  receiver identity, cross-host operation and scheduling remain open.
+
+  [OpenZFS send and receive](https://openzfs.github.io/openzfs-docs/Basic%20Concepts/Operations/Send%20and%20Receive.html)

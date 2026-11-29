@@ -5,10 +5,10 @@
  * Parses SSH_ORIGINAL_COMMAND using POSIX shell quoting rules, rejects shell
  * expansion, redirections, paths, and write subcommands, and executes allowlisted
  * ZFS reads and streams for the dataset pinned by the forced-command entry.
- * Resume tokens require a separate dataset-binding check before enrollment.
+ * A resume token must resolve to a snapshot and base in that same dataset.
  */
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 
 const READ_ONLY_ZFS = new Set(["get", "holds", "list", "send"]);
 const ALLOWLISTED_FILTERS = new Set(["lzop", "mbuffer", "pv", "zstd"]);
@@ -99,6 +99,45 @@ function validateFilter(executable: string, args: readonly string[]): void {
   if (!allowed) rejectCommand("filter options are outside the streaming profile");
 }
 
+function inspectZfs(executable: string, args: readonly string[]): string {
+  try {
+    return execFileSync(executable, args, {
+      encoding: "utf8",
+      timeout: 3_000,
+      maxBuffer: 64 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { PATH: process.env.PATH ?? "/usr/sbin:/usr/bin:/sbin:/bin", LC_ALL: "C" },
+    });
+  } catch {
+    rejectCommand("could not validate the resume token");
+  }
+}
+
+function validateResume(token: string, dataset: string): void {
+  if (!/^[0-9]+-[a-f0-9]+-[a-f0-9]+-[a-f0-9]+$/.test(token)) {
+    rejectCommand("invalid resume token");
+  }
+  const details = inspectZfs("zstream", ["token", token]);
+  const names = [...details.matchAll(/^\s*toname: '([^']+)'$/gm)];
+  const targets = [...details.matchAll(/^\s*toguid: ([0-9]{1,20})$/gm)];
+  const bases = [...details.matchAll(/^\s*fromguid: ([0-9]{1,20})$/gm)];
+  const snapshot = names[0]?.[1] ?? "";
+  const targetGuid = targets[0]?.[1] ?? "";
+  const baseGuid = bases[0]?.[1] ?? "0";
+  if (names.length !== 1 || targets.length !== 1 || bases.length > 1 ||
+      !snapshot.startsWith(dataset + "@") || !/^[A-Za-z0-9_.:-]+$/.test(snapshot.slice(dataset.length + 1)) ||
+      inspectZfs("zfs", ["get", "-Hp", "-o", "value", "guid", snapshot]).trim() !== targetGuid) {
+    rejectCommand("resume target is outside the pinned source");
+  }
+  if (baseGuid === "0") return;
+  const entries = inspectZfs("zfs", ["list", "-Hp", "-d", "1", "-o", "name,guid", "-t", "snapshot,bookmark", dataset]);
+  const matches = entries.trim().split("\n").filter((entry) => {
+    const [name, guid] = entry.split("\t");
+    return guid === baseGuid && name && (name.startsWith(dataset + "@") || name.startsWith(dataset + "#"));
+  });
+  if (matches.length === 0) rejectCommand("resume base is outside the pinned source");
+}
+
 function validateSegment(args: readonly string[], position: number, total: number, dataset: string): void {
   if (args.length === 0) {
     rejectCommand("empty pipeline segment");
@@ -119,6 +158,12 @@ function validateSegment(args: readonly string[], position: number, total: numbe
       rejectCommand("output and raw-file options are not allowed");
     }
     const rest = args.slice(2);
+    const resume = rest.indexOf("-t");
+    if (subcommand === "send" && resume >= 0 && resume === rest.length - 2 &&
+        rest.slice(0, resume).every((flag) => /^-[nvpPeV]+$/.test(flag))) {
+      validateResume(rest[resume + 1] ?? "", dataset);
+      return;
+    }
     const resource = rest.at(-1) ?? "";
     const flags = rest.slice(0, -1).join(" ");
     const namedSnapshot = (operand: string) =>
