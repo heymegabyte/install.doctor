@@ -257,3 +257,10 @@ No origin restart or gateway registration was required for adoption.
   state intact. On a newly started service the hook verifies ingress and
   egress before enabling it and stops it if verification fails.
   macOS and cloud-allowed policies have no kernel-filter change here.
+
+- [x] Extract Legion's verified Linux/NVIDIA AppArmor role for a second
+  managed host. On November 29 the Omen canary, with Ollama 0.40.14,
+  driver 595.99.02 and an RTX 3080 Ti, ran the source policy in a
+  private namespace. It returned a 768-dimensional embedding with
+  all model data in VRAM and the child inherited enforcement. The
+  reusable artifact changes only that profile's name and peer label.

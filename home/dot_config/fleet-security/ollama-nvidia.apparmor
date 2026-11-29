@@ -1,0 +1,36 @@
+#include <tunables/global>
+
+profile install-doctor-ollama-nvidia {
+  #include <abstractions/base>
+
+  /usr/local/bin/ollama rix,
+  /usr/local/lib/ollama/llama-server rix,
+  /usr/local/lib/ollama/ r,
+  /usr/local/lib/ollama/** mr,
+  /usr/share/ollama/ r,
+  owner /usr/share/ollama/.ollama/ rw,
+  owner /usr/share/ollama/.ollama/** rwk,
+  owner /usr/share/ollama/.cache/ rw,
+  owner /usr/share/ollama/.cache/** rwk,
+
+  /dev/{nvidia0,nvidiactl,nvidia-uvm} rw,
+  /sys/{bus,class,devices}/** r,
+  /proc/{devices,modules} r,
+  /sys/ r,
+  /dev/char/** r,
+  owner /proc/@{pid}/fd/** r,
+  /proc/driver/nvidia/** r,
+  owner /proc/@{pid}/{attr/current,cgroup,cmdline,fd/,maps,mountinfo,status} r,
+  owner /proc/@{pid}/task/** r,
+  # CUDA names its own worker threads during initialization.
+  owner /proc/@{pid}/{comm,task/[0-9]*/comm} rw,
+
+  # CUDA creates an abstract UVM descriptor socket.
+  unix (bind,listen,accept) type=seqpacket addr="@cuda-uvmfd-*",
+  network inet stream,
+  network inet6 stream,
+  ptrace (read,readby) peer=install-doctor-ollama-nvidia,
+  ptrace (readby) peer=unconfined,
+  signal (send,receive) peer=install-doctor-ollama-nvidia,
+  signal (receive) peer=unconfined,
+}
