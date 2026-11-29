@@ -226,3 +226,11 @@ consecutive installed invocations succeeded against each host's
 managed origin. The installed digest remained
 `5189a60dac84e07eeb06a63b2cc2425ed488d843e03049b25199f6719c71b9e8`.
 No origin restart or gateway registration was required for adoption.
+
+- [x] Serialize YAML catalog reconciliation on the controller and
+  reject a changed source revision before activation. Preserve the
+  original mode and ownership and suppress parser excerpts. All
+  21 catalog fixtures passed on macOS and Legion Linux, including
+  rejection of a concurrent writer and a successful retry. Writers
+  must share the catalog directory lock or be serialized by the
+  controller. The hosted catalog was not changed.

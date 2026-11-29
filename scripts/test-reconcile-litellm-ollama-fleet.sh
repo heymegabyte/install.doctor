@@ -131,6 +131,40 @@ FACTS="$(facts_of "$CFG")"
 [ "$(fact LAST_MODEL)" = "ollama_chat/qwen2.5-coder:14b" ] && pass "added deployment preserves requested template model" || fail "added model is '$(fact LAST_MODEL)'"
 [ "$(fact LAST_INFO_ID)" = "ollama-coder-ollama-omen-example-test" ] && pass "derives unique model_info.id per enrolled origin" || fail "unexpected LAST_INFO_ID '$(fact LAST_INFO_ID)'"
 
+if python3 - "$RECONCILE" "$CFG" <<'PY_LOCK'
+import fcntl
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+script, name = sys.argv[1:]
+catalog = Path(name)
+original = catalog.read_bytes()
+catalog.chmod(0o640)
+command = ["bash", script, name, "--api-base", "https://new-fixture.example.test",
+           "--rpm", "60", "--template-model", "ollama_chat/qwen2.5-coder:14b"]
+
+directory = os.open(catalog.parent, os.O_RDONLY | os.O_DIRECTORY)
+try:
+    fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    result = subprocess.run(command, text=True, capture_output=True, timeout=10)
+    assert result.returncode != 0
+    assert "another catalog reconciliation is active" in result.stderr
+    assert catalog.read_bytes() == original
+finally:
+    os.close(directory)
+
+result = subprocess.run(command, text=True, capture_output=True, timeout=10, check=True)
+assert result.stdout.strip() == "1"
+assert catalog.stat().st_mode & 0o777 == 0o640
+PY_LOCK
+then
+  pass "concurrent writer is rejected and retry preserves catalog mode"
+else
+  fail "catalog writer lock fixture failed"
+fi
+
 if command -v node >/dev/null 2>&1; then
   if node --input-type=module - "$RECONCILE" "$CFG" <<'JS'
 import assert from "node:assert/strict";

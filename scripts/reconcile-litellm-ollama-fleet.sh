@@ -128,6 +128,7 @@ fi
 
 python3 - "$config" "$api_base" "$rpm" "$template_model" <<'PY'
 import copy
+import fcntl
 import os
 import re
 import stat
@@ -142,11 +143,28 @@ rpm = int(rpm_text)
 host_part = urlparse(api_base).hostname or api_base
 origin_slug = re.sub(r"[^a-z0-9]+", "-", host_part.lower()).strip("-") or "node"
 
+directory = os.path.dirname(os.path.abspath(path))
 try:
-    with open(path, "r", encoding="utf-8") as stream:
+    directory_descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(directory_descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    raise SystemExit("reconcile-litellm-ollama-fleet: another catalog reconciliation is active")
+except OSError:
+    raise SystemExit("reconcile-litellm-ollama-fleet: cannot lock the catalog directory")
+
+def revision(details):
+    return (details.st_dev, details.st_ino, details.st_size,
+            details.st_mtime_ns, details.st_ctime_ns)
+
+try:
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "r", encoding="utf-8") as stream:
+        original = os.fstat(stream.fileno())
+        if not stat.S_ISREG(original.st_mode):
+            raise SystemExit("reconcile-litellm-ollama-fleet: catalog must be a regular file")
         document = yaml.safe_load(stream)
-except (OSError, UnicodeError, yaml.YAMLError) as error:
-    raise SystemExit(f"reconcile-litellm-ollama-fleet: cannot read valid YAML: {error}")
+except (OSError, UnicodeError, yaml.YAMLError):
+    raise SystemExit("reconcile-litellm-ollama-fleet: cannot read valid catalog YAML")
 
 if not isinstance(document, dict):
     raise SystemExit("reconcile-litellm-ollama-fleet: YAML root must be a mapping")
@@ -208,23 +226,22 @@ if not additions:
     raise SystemExit(0)
 
 models.extend(additions)
-directory = os.path.dirname(os.path.abspath(path))
-mode = stat.S_IMODE(os.stat(path, follow_symlinks=False).st_mode)
 temporary_path = ""
 try:
     descriptor, temporary_path = tempfile.mkstemp(prefix=".litellm-reconcile-", suffix=".yaml", dir=directory)
     with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
         yaml.safe_dump(document, stream, sort_keys=False, allow_unicode=True)
         stream.flush()
+        created = os.fstat(stream.fileno())
+        if (created.st_uid, created.st_gid) != (original.st_uid, original.st_gid):
+            os.fchown(stream.fileno(), original.st_uid, original.st_gid)
+        os.fchmod(stream.fileno(), stat.S_IMODE(original.st_mode))
         os.fsync(stream.fileno())
-    os.chmod(temporary_path, mode)
+    if revision(os.stat(path, follow_symlinks=False)) != revision(original):
+        raise SystemExit("reconcile-litellm-ollama-fleet: catalog changed before activation")
     os.replace(temporary_path, path)
     temporary_path = ""
-    directory_descriptor = os.open(directory, os.O_RDONLY)
-    try:
-        os.fsync(directory_descriptor)
-    finally:
-        os.close(directory_descriptor)
+    os.fsync(directory_descriptor)
 finally:
     if temporary_path:
         try:
