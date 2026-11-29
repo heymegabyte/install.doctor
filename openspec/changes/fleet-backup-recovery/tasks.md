@@ -587,3 +587,23 @@ for the current date, reload systemd, and start those same timers.
 Check whether the old calendar would start catch-up before restarting.
 Use completed scan dates and error counts from `zpool status` for the
 first execution proof. Both new-window runs remain pending.
+
+### Proxmox scrub completion telemetry, November 29
+
+Install Doctor `bc0a140a` writes completed OpenZFS scan timestamps
+and error counts atomically into the existing Alloy textfile
+directory. It publishes a pool result only for a finished scrub.
+The live five-minute timer is active. A scheduled activation at
+19:12:30 UTC exited zero and refreshed the textfile. Destination
+Prometheus returned exactly one timestamp and one error series
+for each of the four Proxmox pools. All reported zero errors.
+
+The existing Grafana PBS dashboard now reads these results alongside
+Legion. Both dashboard queries returned six series across the two
+hosts, distinguished by instance and pool. Roll back the exporter
+with `systemctl disable --now proxmox-zpool-scrub-metrics.timer`,
+then remove only its provisioned units, helper and textfile and reload
+systemd. For the dashboard, restore the saved `pbs-app.json.rollback-b4cea82`
+from the provisioned dashboards directory. The collector output reflects
+the latest completed scrub, not the date a timer was reconfigured.
+[Grafana rollout](https://github.com/heymegabyte/grafana.megabyte.space/commit/b4cea82).
