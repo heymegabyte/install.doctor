@@ -269,3 +269,24 @@ No origin restart or gateway registration was required for adoption.
   fixture confirms that synthetic Cloudflare credentials, secondary
   Ollama credentials, cookies, and a client address never reach the
   upstream while response negotiation and streaming still work.
+
+- [x] Deploy origin credential termination on the enrolled Omen and
+  Mac canaries. On November 29 both adopted the exact Install Doctor
+  artifact from `86d7678f` with SHA-256
+  `c8785845e3a7df9a96f580aaf244ee59f46087bb087496f989564628366cfd01`.
+  Each origin drained with zero requests and no loaded models, then
+  reopened and returned HTTP 401 without credentials, an authenticated
+  version read, and a 768-dimensional embedding. Both native models
+  unloaded afterward. On Mac the existing two-model scope also denied
+  the excluded coding model with HTTP 403.
+  Omen's user unit now selects
+  `~/.local/bin/ollama-admission-proxy.c8785845.mts`. Drain and restore
+  `~/.local/state/install-doctor/ollama-proxy-unit.pre-edge-headers` to
+  the `90-install-doctor-stream.conf` drop-in, then reload and restart
+  the user unit to roll back. On Mac restore
+  `~/.local/state/install-doctor/ollama-admission-proxy.pre-edge-headers`
+  to `~/.local/libexec/ollama-admission-proxy.mts` at mode 0700 and
+  kickstart the existing LaunchAgent while drained.
+  The hosted LiteLLM container still received three Cloudflare
+  HTTP 403 challenges on the credential-free preflight. No hosted
+  origin credentials were sent.
