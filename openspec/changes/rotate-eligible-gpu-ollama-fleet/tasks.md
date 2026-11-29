@@ -307,3 +307,15 @@ No origin restart or gateway registration was required for adoption.
   embedding returned 768 dimensions. The local rollback file is
   `~/.local/state/install-doctor/ollama-admission.pre-380630e4`.
   Linux adoption and hosted LiteLLM access remain open.
+
+- [x] Verify the two-slot admission boundary through Omen's real
+  Tunnel after catalog attestation. On November 29 both legitimate
+  requests completed, the third returned the origin's capacity
+  HTTP 503, and loopback admission returned to zero. The first
+  successful run completed requests at 40.768 and 40.855 seconds.
+  The revised canary preflights loopback and Tunnel independently.
+  Omen's Node bundled trust store returned
+  `SELF_SIGNED_CERT_IN_CHAIN` during the Tunnel preflight. With
+  `node --use-system-ca`, the exact revised canary verified TLS using
+  the host trust store and passed again at 2.432 and 2.558 seconds.
+  Hosted LiteLLM admission and coordination remain unverified.

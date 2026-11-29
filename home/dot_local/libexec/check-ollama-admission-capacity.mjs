@@ -20,11 +20,19 @@ const controller = new AbortController();
 const deadline = AbortSignal.any([controller.signal, AbortSignal.timeout(48_000)]);
 const local = 'http://127.0.0.1:11435';
 
-async function admission() {
-  const response = await fetch(local + '/admissionz', {
-    headers, redirect: 'error', signal: AbortSignal.any([deadline, AbortSignal.timeout(3_000)]),
-  });
-  if (![200, 503].includes(response.status)) throw Error('Unexpected admission HTTP ' + response.status);
+async function admission(base = local) {
+  const path = base === local ? 'loopback' : 'tunnel';
+  let response;
+  try {
+    response = await fetch(base + '/admissionz', {
+      headers, redirect: 'error', signal: AbortSignal.any([deadline, AbortSignal.timeout(3_000)]),
+    });
+  } catch (error) {
+    const code = error?.cause?.code ?? error?.name;
+    const reason = typeof code === 'string' && /^[A-Za-z0-9_]+$/.test(code) ? code : 'unknown';
+    throw Error(`Ollama ${path} admission transport failed (${reason}).`);
+  }
+  if (![200, 503].includes(response.status)) throw Error(`Unexpected ${path} admission HTTP ${response.status}.`);
   const state = await response.json();
   if (typeof state.available !== 'boolean' || typeof state.draining !== 'boolean' ||
       !Number.isInteger(state.inFlight) || state.inFlight < 0 || state.inFlight > 2) {
@@ -52,9 +60,9 @@ function inference() {
   });
 }
 
-const baseline = await admission();
-if (!baseline.available || baseline.draining || baseline.inFlight !== 0) {
-  throw Error('The origin is not ready and idle. Defer the capacity canary.');
+const baselines = await Promise.all([admission(), admission(tunnel)]);
+if (baselines.some(state => !state.available || state.draining || state.inFlight !== 0)) {
+  throw Error('The origin must be ready and idle on loopback and through the tunnel before inference.');
 }
 const started = performance.now();
 const requests = Array.from({ length: 2 }, async () => {
