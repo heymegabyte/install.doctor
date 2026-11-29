@@ -647,3 +647,16 @@ the latest completed scrub, not the date a timer was reconfigured.
   installer-engine suite on `974e33a3` completed with 650 passing,
   nine platform skips, and zero failures. The receiver probe has
   not been enrolled in a production replication job.
+
+- [x] Install the exact receiver probe on enrolled Proxmox at
+  `/usr/local/libexec/install-doctor/read-syncoid-receiver-head`.
+  The root-owned executable from `fd6f28ab` has SHA-256
+  `6b93f637a9b8a8424a7495723f88b4579399f5714b3b5c877bb3b6a17ffba92a`.
+  Reapplication returned unchanged. On November 29 the existing
+  unprivileged `nobody` account used the deployed helper without
+  ZFS delegation to read the expected zero-byte count on a disposable
+  encrypted receiver. The key stayed unloaded and the dataset stayed
+  unmounted and read-only. The file-backed pool was removed and
+  existing pools reported healthy. No persistent identities or
+  scheduler entries were created. Removal of the matching executable
+  rolls back this additive deployment.
