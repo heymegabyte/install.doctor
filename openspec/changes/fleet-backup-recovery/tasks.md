@@ -545,3 +545,20 @@ and their timers in the expected state. The broader helper was not
 run. Its prior executable is saved as
 `/usr/local/bin/fleet-proxmox-pbs-converge.rollback-c14a44b5`.
 The fleet-wide scheduler and canary tasks remain open.
+
+### Offline recovery envelope fixture, November 29
+
+The controller's existing `get-secret --exists` interface could
+not resolve `encryption-password`, `ENCRYPTION_PASSWORD`, or
+`AGE_PASSWORD`. No values were emitted. The production task
+remains open for the designated secret, an independently accessible
+encrypted package, and a recovery drill outside the normal secret
+service and receiver credential binding.
+
+A disposable age 1.3.1 fixture encrypted a versioned catalog to a
+generated recipient, then passphrase-encrypted its private identity.
+After removing the plaintext identity and recipient files, an
+incorrect passphrase failed and the correct passphrase unlocked the
+identity and recovered the byte-identical catalog. The fixture used
+synthetic material and was removed after verification.
+[age passphrase-protected identities](https://pkg.go.dev/filippo.io/age#hdr-Passphrase_protected_key_files).
