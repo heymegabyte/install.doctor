@@ -182,6 +182,14 @@ const privateNpmNames = new Set(
 for (const name of privateNpmNames) {
   if (!npmName.test(name)) throw new Error("MEGABYTE_NPM_PRIVATE_NAMES contains an invalid npm name");
 }
+const nexusOnlyNpmScopes = new Set(
+  (process.env.MEGABYTE_NPM_NEXUS_ONLY_SCOPES ?? "").split(",").map((name) => name.trim()).filter(Boolean),
+);
+for (const scope of nexusOnlyNpmScopes) {
+  if (!/^@[a-z0-9][a-z0-9._~-]*$/.test(scope)) {
+    throw new Error("MEGABYTE_NPM_NEXUS_ONLY_SCOPES contains an invalid npm scope");
+  }
+}
 const START_TIME_SECONDS = Date.now() / 1000;
 
 mkdirSync(CONFIG.blobsDir, { recursive: true });
@@ -830,6 +838,7 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
     return;
   }
 
+  let nexusOnlyNpmScope = false;
   if (["npm-group", "npm-proxy", "npm-hosted"].includes(repositoryName)) {
     let path: string;
     try {
@@ -847,6 +856,7 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
     }
     const depth = segments[0]?.startsWith("@") ? 2 : 1;
     const packageName = segments.slice(0, depth).join("/").toLowerCase();
+    nexusOnlyNpmScope = depth === 2 && nexusOnlyNpmScopes.has(segments[0]?.toLowerCase() ?? "");
     if (repositoryName === "npm-hosted" || privateNpmNames.has(packageName)) {
       await handlePrivateNpm(relativePath, req, res, headOnly);
       return;
@@ -927,7 +937,8 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
       const metadata = JSON.parse(readFileSync(headerPath, "utf8")) as CacheEntryMetadata;
       if (isNpmHtml(repositoryName, metadata.content_type)) throw new Error("Cached npm HTML response");
       const nowSeconds = Date.now() / 1000;
-      if (immutable || nowSeconds - metadata.ts < CONFIG.metadataFreshTtlSeconds) {
+      if ((!nexusOnlyNpmScope || metadata.source === "MISS-VIA-NEXUS") &&
+          (immutable || nowSeconds - metadata.ts < CONFIG.metadataFreshTtlSeconds)) {
         const cachedPayload = readFileSync(blobPath);
         if (!hasExpectedFormat(cachedPayload)) throw new Error("Invalid cached Debian archive");
         if (immutable) {
@@ -963,7 +974,7 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
     });
   }
   const upstreamOrigin = UPSTREAM_REGISTRY_ORIGINS[repositoryName];
-  if (upstreamOrigin) {
+  if (upstreamOrigin && !nexusOnlyNpmScope) {
     candidates.push({
       tag: "MISS-VIA-UPSTREAM",
       targetUrl: `${upstreamOrigin.replace(/\/+$/, "")}/${relativePath}`,
@@ -1016,6 +1027,9 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
     try {
       const metadata = JSON.parse(readFileSync(headerPath, "utf8")) as CacheEntryMetadata;
       if (isNpmHtml(repositoryName, metadata.content_type)) throw new Error("Cached npm HTML response");
+      if (nexusOnlyNpmScope && metadata.source !== "MISS-VIA-NEXUS") {
+        throw new Error("Nexus-only npm cache entry has no Nexus provenance");
+      }
       const stalePayload = readFileSync(blobPath);
       if (!hasExpectedFormat(stalePayload)) throw new Error("Invalid stale Debian archive");
       recordProxyOutcome("HIT-LOCAL-STALE", repositoryName, stalePayload.byteLength);

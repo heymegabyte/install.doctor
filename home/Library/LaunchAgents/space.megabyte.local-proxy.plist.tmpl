@@ -16,6 +16,10 @@
     <string>https://nexus.megabyte.space</string>
     <key>MEGABYTE_LOCAL_PROXY_PORT</key>
     <string>4880</string>
+{{- if eq .chezmoi.hostname "macbook-pro" }}
+    <key>MEGABYTE_NPM_NEXUS_ONLY_SCOPES</key>
+    <string>@theme-tools,@theme.tools</string>
+{{- end }}
   </dict>
   <key>RunAtLoad</key>
   <true/>

@@ -166,6 +166,8 @@ describe("Workstation TypeScript Daemons", () => {
     let hostedHeadHits = 0;
     let finishArchive: (() => void) | undefined;
     let wrongRange = false;
+    let nexusScopeAvailable = false;
+    let nexusScopeHits = 0;
     const upstream = createServer((req, res) => {
       if (req.url?.startsWith("/public/")) {
         assert.equal(req.headers["cf-access-client-id"], undefined);
@@ -177,6 +179,12 @@ describe("Workstation TypeScript Daemons", () => {
       if (req.url === "/repository/npm-group/public-fixture") {
         assert.equal(req.headers["cf-access-client-id"], undefined);
         res.writeHead(200, { "Content-Type": "text/html; charset=UTF-8" }).end("<html>Access login</html>");
+        return;
+      }
+      if (decodeURIComponent(req.url ?? "").startsWith("/repository/npm-group/@theme-tools/")) {
+        nexusScopeHits++;
+        res.writeHead(nexusScopeAvailable ? 200 : 503, { "Content-Type": "application/json" });
+        res.end(nexusScopeAvailable ? '{"name":"@theme-tools/fixture"}' : '{"error":"fixture outage"}');
         return;
       }
       hostedHits++;
@@ -232,7 +240,7 @@ describe("Workstation TypeScript Daemons", () => {
       };
     `;
     const proc = spawn(NODE_BIN, ["--experimental-strip-types", "--import", "data:text/javascript," + encodeURIComponent(redirectPublic), LOCAL_PROXY_PATH], {
-      env: { ...process.env, MEGABYTE_LOCAL_PROXY_PORT: String(port), MEGABYTE_CACHE_ROOT: cacheDir, MEGABYTE_NEXUS_URL: nexus, CREDENTIALS_DIRECTORY: cacheDir, MEGABYTE_NPM_PRIVATE_NAMES: "reserved-fixture" },
+      env: { ...process.env, MEGABYTE_LOCAL_PROXY_PORT: String(port), MEGABYTE_CACHE_ROOT: cacheDir, MEGABYTE_NEXUS_URL: nexus, CREDENTIALS_DIRECTORY: cacheDir, MEGABYTE_NPM_PRIVATE_NAMES: "reserved-fixture", MEGABYTE_NPM_NEXUS_ONLY_SCOPES: "@theme-tools" },
       stdio: "ignore",
     });
     children.push(proc);
@@ -294,6 +302,26 @@ describe("Workstation TypeScript Daemons", () => {
     assert.equal((await fetch(path, { headers })).status, 502);
     assert.equal(hostedHits, 10);
     assert.equal(readFileSync(join(shard, digest + ".body.json"), "utf8"), "shared cache sentinel");
+
+    const scopedPath = base + "/repository/npm-group/@theme-tools/fixture";
+    const scopedHeaders = { accept: "application/json" };
+    const oldScopeDigest = createHash("sha256").update("npm-group/@theme-tools/fixture|accept=application/json").digest("hex");
+    const scopeShard = join(cacheDir, "local-proxy", "meta", oldScopeDigest.slice(0, 2));
+    mkdirSync(scopeShard, { recursive: true });
+    writeFileSync(join(scopeShard, oldScopeDigest + ".body.json"), "public cache sentinel");
+    writeFileSync(join(scopeShard, oldScopeDigest + ".hdr.json"), JSON.stringify({ ts: Date.now() / 1000, source: "MISS-VIA-UPSTREAM" }));
+    assert.equal((await fetch(scopedPath, { headers: scopedHeaders })).status, 503);
+    assert.equal((await fetch(base + "/repository/npm-group/%40theme-tools%2Ffixture", { headers: scopedHeaders })).status, 503);
+    assert.equal(publicHits, 1);
+    nexusScopeAvailable = true;
+    const fromNexus = await fetch(scopedPath, { headers: scopedHeaders });
+    assert.equal(fromNexus.headers.get("x-megabyte-cache"), "MISS-VIA-NEXUS");
+    assert.equal((await fromNexus.json()).name, "@theme-tools/fixture");
+    const warmScope = await fetch(scopedPath, { headers: scopedHeaders });
+    assert.equal(warmScope.headers.get("x-megabyte-cache"), "HIT-LOCAL-META");
+    assert.equal(nexusScopeHits, 3);
+    assert.equal(publicHits, 1);
+
   });
 
   it("ollama-auth-proxy.ts enforces constant-time Bearer token auth and streams upstream responses", async () => {
