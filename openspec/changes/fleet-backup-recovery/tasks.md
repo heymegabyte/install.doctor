@@ -497,3 +497,12 @@ manual review. Cross-pool numeric comparisons are excluded.
   receiver identity, cross-host operation and scheduling remain open.
 
   [OpenZFS send and receive](https://openzfs.github.io/openzfs-docs/Basic%20Concepts/Operations/Send%20and%20Receive.html)
+
+- [x] Verify the pinned sender over a real cross-host SSH connection.
+  Proxmox Syncoid 2.2.0 pulled the Legion fixture, resumed an
+  interrupted incremental stream, and restored a matching file from
+  an AES-256-GCM receiver. The ephemeral key denied the home dataset.
+  Neither host's production SSH configuration changed. See the
+  [Legion recovery evidence](https://github.com/heymegabyte/legion.megabyte.space/commit/82f74b7).
+- [ ] Enroll persistent scoped replication principals and recoverable
+  receiver encryption, then verify scheduled production transfers.
