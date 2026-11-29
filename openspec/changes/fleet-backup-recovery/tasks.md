@@ -518,3 +518,10 @@ manual review. Cross-pool numeric comparisons are excluded.
   missing bookmark order. A newer sender snapshot passed with both
   snapshot and bookmark base evidence. The 13 admission tests passed.
   Production receiver enrollment remains gated on offline custody.
+
+- [x] Enforce sender-local resume order in the native SSH wrapper.
+  The command fixture rejected older and equal sender targets. On
+  November 29, Legion's native OpenZFS resumed an interrupted
+  incremental stream using only a sender bookmark for the base.
+  The receiver token cleared and the snapshot GUID matched. The
+  disposable datasets were removed and both pools remained healthy.

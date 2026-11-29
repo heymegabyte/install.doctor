@@ -59,4 +59,28 @@ if PATH="$TMP/bin:$PATH" SSH_ORIGINAL_COMMAND='zfs list rpool/data' "$WRAPPER" >
   exit 1
 fi
 
+cat >"$TMP/bin/zstream" <<'SH'
+#!/bin/sh
+test "$1" = token || exit 2
+printf "toname: 'rpool/data@target'\ntoguid: 202\nfromguid: 101\n"
+SH
+cat >"$TMP/bin/zfs" <<'SH'
+#!/bin/sh
+case "$1" in
+  get) printf 'guid\t202\ncreatetxg\t%s\n' "$(cat "${0%/*}/target-txg")" ;;
+  list) printf 'rpool/data#base\t101\t40\n' ;;
+  send) printf 'fixture stream\n' ;;
+  *) exit 2 ;;
+esac
+SH
+chmod +x "$TMP/bin/zstream"
+
+printf '41\n' >"$TMP/bin/target-txg"
+PATH="$TMP/bin:$PATH" SSH_ORIGINAL_COMMAND='zfs send -t 1-a-b-c' "$WRAPPER" rpool/data >"$TMP/resumed"
+grep -Fxq 'fixture stream' "$TMP/resumed"
+for target_txg in 39 40; do
+  printf '%s\n' "$target_txg" >"$TMP/bin/target-txg"
+  reject 'zfs send -t 1-a-b-c'
+done
+
 echo 'syncoid-ssh-wrapper: PASS'

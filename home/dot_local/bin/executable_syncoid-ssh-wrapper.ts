@@ -125,17 +125,23 @@ function validateResume(token: string, dataset: string): void {
   const targetGuid = targets[0]?.[1] ?? "";
   const baseGuid = bases[0]?.[1] ?? "0";
   if (names.length !== 1 || targets.length !== 1 || bases.length > 1 ||
-      !snapshot.startsWith(dataset + "@") || !/^[A-Za-z0-9_.:-]+$/.test(snapshot.slice(dataset.length + 1)) ||
-      inspectZfs("zfs", ["get", "-Hp", "-o", "value", "guid", snapshot]).trim() !== targetGuid) {
+      !snapshot.startsWith(dataset + "@") || !/^[A-Za-z0-9_.:-]+$/.test(snapshot.slice(dataset.length + 1))) {
     rejectCommand("resume target is outside the pinned source");
   }
+  const target = inspectZfs("zfs", ["get", "-Hp", "-o", "property,value", "guid,createtxg", snapshot]);
+  const targetTxg = /^guid\t([0-9]{1,20})\ncreatetxg\t([0-9]{1,20})\n?$/.exec(target);
+  if (!targetTxg || targetTxg[1] !== targetGuid) rejectCommand("resume target identity or order could not be verified");
   if (baseGuid === "0") return;
-  const entries = inspectZfs("zfs", ["list", "-Hp", "-d", "1", "-o", "name,guid", "-t", "snapshot,bookmark", dataset]);
-  const matches = entries.trim().split("\n").filter((entry) => {
-    const [name, guid] = entry.split("\t");
+  const entries = inspectZfs("zfs", ["list", "-Hp", "-d", "1", "-o", "name,guid,createtxg", "-t", "snapshot,bookmark", dataset]);
+  const matches = entries.trim().split("\n").map(entry => entry.split("\t")).filter(([name, guid]) => {
     return guid === baseGuid && name && (name.startsWith(dataset + "@") || name.startsWith(dataset + "#"));
   });
   if (matches.length === 0) rejectCommand("resume base is outside the pinned source");
+  const baseOrder = matches[0]?.[2] ?? "";
+  if (!/^[0-9]{1,20}$/.test(baseOrder) || matches.some(row => row.length !== 3 || row[2] !== baseOrder) ||
+      BigInt(baseOrder) >= BigInt(targetTxg[2] ?? "")) {
+    rejectCommand("resume target is not provably newer than the pinned base");
+  }
 }
 
 function validateSegment(args: readonly string[], position: number, total: number, dataset: string): void {
