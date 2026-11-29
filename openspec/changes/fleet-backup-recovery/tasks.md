@@ -415,3 +415,10 @@ manual review. Cross-pool numeric comparisons are excluded.
   snapshot creation is performed by the helper.
 - [ ] Adopt the shared helper in the Omen scheduled writer and verify
   a completed service run with the deployed revision.
+  Omen revision `5f6730a` installed the shared helper and passed
+  the private-namespace source preflight. On November 29 UTC,
+  invocation `f70c8270fc094b3e87eed47e7043f549` captured
+  `host/omen-coolify-recovery/2026-11-29T00:14:11Z`. The independent
+  receiver restored both encrypted SQLite copies and the proxy
+  archive, passed database integrity, and matched the source proxy
+  digest. This was a manual start of the installed service.
