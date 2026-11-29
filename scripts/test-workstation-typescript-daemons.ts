@@ -206,6 +206,53 @@ describe("Workstation TypeScript Daemons", () => {
     }
   });
 
+  it("attaches public machine credentials only to the Nexus package groups", async () => {
+    const port = await allocateRandomPort();
+    const cacheDir = mkdtempSync(join(tmpdir(), "mb-public-nexus-"));
+    tempDirs.push(cacheDir);
+    writeFileSync(join(cacheDir, "nexus-public-access-client-id"), "fixture-public-id");
+    writeFileSync(join(cacheDir, "nexus-public-access-client-secret"), "fixture-public-secret");
+    const mockFetch = `
+      const original = globalThis.fetch;
+      globalThis.fetch = (target, opts) => {
+        const url = new URL(target);
+        if (url.hostname === "nexus.megabyte.space") {
+          const approved = /^\\/repository\\/(npm-group|pypi-group)\\//.test(url.pathname);
+          const credential = opts.headers["CF-Access-Client-Id"] === "fixture-public-id"
+            && opts.headers["CF-Access-Client-Secret"] === "fixture-public-secret";
+          if (approved !== credential || (approved && opts.redirect !== "error")) {
+            return Promise.resolve(new Response("bad credential routing", { status: 500 }));
+          }
+          if (url.pathname.endsWith("/fallback-fixture")) return Promise.reject(new Error("Nexus redirect refused"));
+          return Promise.resolve(new Response("nexus fixture", { status: 200 }));
+        }
+        if (url.hostname === "registry.npmjs.org" && url.pathname === "/fallback-fixture") {
+          const exposed = Object.keys(opts.headers).some((name) => name.toLowerCase().startsWith("cf-access-"));
+          return Promise.resolve(new Response(exposed ? "leaked" : "public fixture", { status: exposed ? 500 : 200 }));
+        }
+        return original(target, opts);
+      };
+    `;
+    const proc = spawn(NODE_BIN, ["--experimental-strip-types", "--import",
+      "data:text/javascript," + encodeURIComponent(mockFetch), LOCAL_PROXY_PATH], {
+      env: { ...process.env, MEGABYTE_LOCAL_PROXY_PORT: String(port),
+        MEGABYTE_CACHE_ROOT: cacheDir, MEGABYTE_NEXUS_URL: "https://nexus.megabyte.space",
+        CREDENTIALS_DIRECTORY: cacheDir },
+      stdio: "ignore",
+    });
+    children.push(proc);
+    const base = `http://127.0.0.1:${port}`;
+    await waitForHttpReady(base + "/healthz");
+    for (const group of ["npm-group", "pypi-group", "apt-ubuntu"]) {
+      const result = await fetch(`${base}/repository/${group}/package-fixture`);
+      assert.equal(result.status, 200);
+      assert.equal(await result.text(), "nexus fixture");
+    }
+    const fallback = await fetch(base + "/repository/npm-group/fallback-fixture");
+    assert.equal(fallback.status, 200);
+    assert.equal(await fallback.text(), "public fixture");
+  });
+
   it("routes exact private npm names before shared cache and rejects public fallback", async () => {
     const [port, originPort] = await Promise.all([allocateRandomPort(), allocateRandomPort()]);
     const cacheDir = mkdtempSync(join(tmpdir(), "mb-private-npm-"));

@@ -430,19 +430,28 @@ function isNpmHtml(repositoryName: string, contentType: string | undefined): boo
     /^(?:text\/html|application\/xhtml\+xml)(?:;|$)/i.test(contentType?.trim() ?? "");
 }
 
-function nexusNpmAccessHeaders(target: URL): Record<string, string> {
+function nexusAccessHeaders(
+  target: URL,
+  purpose: "npm" | "public",
+): Record<string, string> {
   const directory = process.env.CREDENTIALS_DIRECTORY;
   if (!directory || target.origin !== "https://nexus.megabyte.space" ||
-      target.username || target.password || target.hash ||
-      !target.pathname.startsWith("/repository/npm-hosted/")) return {};
+      target.username || target.password || target.hash) return {};
 
-  const idFile = join(directory, "nexus-npm-access-client-id");
-  const secretFile = join(directory, "nexus-npm-access-client-secret");
+  const path = decodeURIComponent(target.pathname);
+  if (path.includes("%") || path.includes("\\") || path.split("/").some((segment) => segment === "." || segment === "..")) return {};
+  const allowed = purpose === "npm"
+    ? target.pathname.startsWith("/repository/npm-hosted/")
+    : /^\/repository\/(npm-group|pypi-group)\//.test(target.pathname);
+  if (!allowed) return {};
+
+  const idFile = join(directory, `nexus-${purpose}-access-client-id`);
+  const secretFile = join(directory, `nexus-${purpose}-access-client-secret`);
   if (!existsSync(idFile) && !existsSync(secretFile)) return {};
   const id = readFileSync(idFile, "utf8").trim();
   const secret = readFileSync(secretFile, "utf8").trim();
   if (!/^[a-zA-Z0-9._-]+$/.test(id) || !/^[a-zA-Z0-9._-]+$/.test(secret)) {
-    throw new Error("Invalid private npm Access credentials");
+    throw new Error("Invalid Nexus Access credentials");
   }
   return { "CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret };
 }
@@ -476,7 +485,7 @@ async function handlePrivateNpm(
       accept: req.headers.accept ?? "application/json",
       // Fetch already requests identity encoding for byte ranges.
       ...(!range && archive ? { "accept-encoding": "identity" } : {}),
-      ...nexusNpmAccessHeaders(target),
+      ...nexusAccessHeaders(target, "npm"),
       ...(range ? { range, ...(req.headers["if-range"] ? { "if-range": req.headers["if-range"] } : {}) } : {}),
     };
     const remote = await fetch(target, {
@@ -584,10 +593,11 @@ async function fetchUpstreamArtifact(
     headers["accept-encoding"] = "identity";
     if (incomingHeaders["if-range"]) headers["if-range"] = incomingHeaders["if-range"];
   }
+  const accessHeaders = nexusAccessHeaders(new URL(targetUrl), "public");
   const response = await fetch(targetUrl, {
     method: "GET",
-    headers,
-    redirect: "follow",
+    headers: { ...headers, ...accessHeaders },
+    redirect: Object.keys(accessHeaders).length ? "error" : "follow",
     signal: AbortSignal.timeout(CONFIG.upstreamTimeoutMs),
   });
   const arrayBuffer = await response.arrayBuffer();

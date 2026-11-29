@@ -1,0 +1,3 @@
+- [x] Implement exact public group scope, credential pair validation and redirect denial in the managed proxy.
+- [x] Verify allowed group requests, unrelated repository requests, fallback and the existing private npm flow.
+- [ ] Enroll the authorized Legion machine binding and verify real Nexus cold and warm reads with native clients.
