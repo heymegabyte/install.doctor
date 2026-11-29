@@ -196,3 +196,32 @@ with native exit status 12. Fixture artifacts were removed afterward.
 This drill used disposable local repositories. The approved production
 password, independent R2 access, and native historical PBS restore
 remain separate production prerequisites.
+
+### ZFS receiver keys
+
+Store a raw ZFS encryption key as kind `zfs-encryption-key`,
+encoding `base64-raw-32`, and target equal to the exact encryption
+root. Use the approved key generation and include the retained ZFS
+snapshot names in `backupGenerations`. Record each native snapshot
+GUID separately in the authenticated recovery record. The key belongs
+in the encrypted catalog. Snapshot names and GUIDs can appear in
+the independent coverage evidence.
+
+After decrypting and validating the catalog on the isolated receiver,
+check its native key against the imported encryption root and expected
+snapshot without loading or mounting it:
+
+```sh
+bash scripts/verify-offline-zfs-recovery-key.sh "$encryption_root" "$snapshot" "$snapshot_guid" "$key_generation" < recovered-catalog.json
+```
+
+The verifier uses temporary key material only under tmpfs and
+`zfs load-key -n`. The fixture on enrolled Proxmox operated in
+private network and mount namespaces. It unloaded an AES-256-GCM
+key, removed the original ephemeral key file, verified that the
+correct catalog key passed without persisting an unlock, and
+rejected an incorrect key, snapshot GUID and key generation.
+An explicit native load followed by a read-only mount restored
+the expected SHA-256. The catalog was synthetic and the fixture
+was removed. Production custody still requires the authorized
+controller's `encryption-password` binding and encrypted package.

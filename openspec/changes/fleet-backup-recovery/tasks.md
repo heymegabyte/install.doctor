@@ -506,3 +506,9 @@ manual review. Cross-pool numeric comparisons are excluded.
   [Legion recovery evidence](https://github.com/heymegabyte/legion.megabyte.space/commit/82f74b7).
 - [ ] Enroll persistent scoped replication principals and recoverable
   receiver encryption, then verify scheduled production transfers.
+- [x] Verify raw ZFS receiver key material from a versioned recovered
+  catalog. On November 29 the enrolled Proxmox native fixture checked
+  exact encryption root, snapshot GUID, and key generation. It
+  rejected an incorrect key and mismatched metadata, left the key
+  unloaded after preflight, then restored a matching file with the
+  explicit native recovery procedure. No production key was used.
