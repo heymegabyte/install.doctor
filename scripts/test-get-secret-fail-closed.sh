@@ -102,6 +102,9 @@ expect_unavailable AGE_PASSWORD
 [[ ! -s "$FIXTURE_LOG" ]]
 
 zfs_hook=home/dot_local/bin/post-installx/executable_post-zfs-prep.sh
-! grep -Fq 'infisical secrets get' "$zfs_hook"
-! grep -Eq 'get-secret[[:space:]]+SUDO_PASSWORD|SUDO_PASSWORD|SUDO_ASKPASS' "$zfs_hook"
+zfs_source=$(cat -- "$zfs_hook")
+if grep -Eq 'infisical secrets get|get-secret[[:space:]]+SUDO_PASSWORD|SUDO_PASSWORD|SUDO_ASKPASS' <<< "$zfs_source"; then
+  printf 'FAIL: forbidden privilege-secret path in %s\n' "$zfs_hook" >&2
+  exit 1
+fi
 echo 'get-secret-fail-closed: PASS'
