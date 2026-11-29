@@ -37,3 +37,7 @@
 - [x] Fence supervisor admission on source checkout integrity. GIVEN a correct pinned HEAD with modified or untracked source, WHEN verifying, installing, or admitting a scheduled worker, THEN reject before executing repository code. Keep the service inert on install and preserve operator state and managed recovery paths.
 
   The disposable supervisor suite reproduced successful verification against a modified worker under the same HEAD. It now rejects tracked and untracked source drift, and validates the launchd definition uses the guarded adapter entrypoint. The full disposable suite passed with the existing OnePrompt pin and fake launchd/systemd managers. The installed controller was observed stopped and was not changed.
+
+- [x] Validate the pinned revision before invoking the status machine. GIVEN the managed checkout is clean but at a different commit, WHEN an operator asks for status, THEN report source drift before executing that commit's status code. Restore the pinned checkout to recover reads. Owner install.doctor.
+
+  A modified status machine committed into a clean disposable checkout wrote a sentinel before the old adapter reported source drift. The fixed adapter refused before invocation and recovered status at the installed revision. The full disposable launchd and systemd suite passed. No installed host service or durable state was changed.

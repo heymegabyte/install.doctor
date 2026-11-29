@@ -85,6 +85,15 @@ run_tool verify >/dev/null
 plutil -extract ProgramArguments.0 raw "$PLIST" | grep -Fxq "$TOOL" || fail scheduled-adapter-entry
 plutil -extract ProgramArguments.1 raw "$PLIST" | grep -Fxq run || fail scheduled-adapter-guard
 pass 'tracked and untracked drift block supervisor code execution and scheduled launches reverify source'
+STATUS_SENTINEL="$TMP/wrong-revision-invoked"
+node -e 'const fs=require("node:fs"); const [file, marker]=process.argv.slice(1); const source=fs.readFileSync(file,"utf8"); const boundary=source.indexOf("\n")+1; fs.writeFileSync(file,source.slice(0,boundary)+"import { writeFileSync as recordInvocation } from \"node:fs\"; recordInvocation("+JSON.stringify(marker)+",\"invoked\");\n"+source.slice(boundary))' "$MACHINE" "$STATUS_SENTINEL"
+git -C "$REPO" add scripts/convergence-machine.mjs
+git -C "$REPO" -c user.name=Fixture -c user.email=fixture@example.test commit -qm "Unapproved clean revision"
+if run_tool status >/dev/null 2>&1; then fail wrong-clean-revision-status; fi
+test ! -e "$STATUS_SENTINEL" || fail wrong-clean-revision-executed
+git -C "$REPO" checkout --quiet --detach "$REVISION"
+run_tool status >/dev/null
+pass 'status uses only the installed source revision'
 : >"$CALLS"
 
 LEGACY_PLIST="$HOME_DIR/Library/LaunchAgents/com.heymegabyte.oneprompt-convergence.plist"

@@ -34,6 +34,10 @@ require_clean_checkout() {
   observed="$(git -C "$1" status --porcelain=v1 --untracked-files=all --ignore-submodules=none)" || die "unable to verify OnePrompt source checkout"
   test -z "$observed" || die "OnePrompt source checkout has uncommitted changes"
 }
+require_pinned_checkout() {
+  test "$(repo_revision "$configured_repo")" = "$configured_revision" || die "OnePrompt repository revision drift"
+  require_clean_checkout "$configured_repo"
+}
 definition_path_for() { if test "$1" = launchd; then printf '%s/Library/LaunchAgents/%s.plist\n' "$HOME" "$logical_identity"; else printf '%s/.config/systemd/user/%s.service\n' "$HOME" "$logical_identity"; fi; }
 legacy_definition_for() { if test "$1" = launchd; then printf '%s/Library/LaunchAgents/%s.plist\n' "$HOME" "$legacy_identity"; else printf '%s/.config/systemd/user/oneprompt-convergence.service\n' "$HOME"; fi; }
 timer_path() { printf '%s/.config/systemd/user/%s.timer\n' "$HOME" "$logical_identity"; }
@@ -53,8 +57,7 @@ machine_call() {
 verify_artifacts() {
   read_config
   test ! -e "$(legacy_definition_for "$configured_manager")" || die "competing legacy service definition exists"
-  test "$(repo_revision "$configured_repo")" = "$configured_revision" || die "OnePrompt repository revision drift"
-  require_clean_checkout "$configured_repo"
+  require_pinned_checkout
   test "$(sha256 "$configured_machine")" = "$configured_machine_sha256" || die "machine-interface digest drift"
   test "$configured_package_name" = "$package_name" || die "shared package name drift"
   test "$configured_package_version" = "$package_version" || die "shared package version drift"
@@ -175,7 +178,7 @@ EOF
 
 status_service() {
   read_config; local controller manager_state compatible=true
-  require_clean_checkout "$configured_repo"
+  require_pinned_checkout
   controller="$(machine_call status)" || exit $?
   if manager_active; then
     manager_state=active
