@@ -562,3 +562,28 @@ incorrect passphrase failed and the correct passphrase unlocked the
 identity and recovered the byte-identical catalog. The fixture used
 synthetic material and was removed after verification.
 [age passphrase-protected identities](https://pkg.go.dev/filippo.io/age#hdr-Passphrase_protected_key_files).
+
+### Proxmox scrub ownership and windows, November 29
+
+Install Doctor `4c49755a` prevents the workstation provisioning path
+from enabling a monthly timer where a weekly timer is enabled. The
+Proxmox path disables duplicate monthly timers only after enabling and
+checking the weekly timer. The installed scoped Proxmox patch passed
+two repeat runs. All four pools retained one weekly timer.
+
+The drop-ins at `config/proxmox/zfs-scrub` in `4854c541` moved
+`rpool` to Tuesday noon and `storage` to Thursday noon Eastern,
+outside the observed overnight backup window. The installed files
+matched source. Both services were inactive before and after rollout.
+The prior systemd stamps are retained at
+`/var/lib/install-doctor/proxmox-scrub-window-4854c541`.
+The live stamps were advanced as a one-time schedule migration to
+prevent immediate catch-up. ZFS records still identify November 23
+as the last successful scrub for both pools.
+
+To roll back, stop only the two affected timers, remove their
+`60-fleet-window.conf` files, restore the saved stamps when appropriate
+for the current date, reload systemd, and start those same timers.
+Check whether the old calendar would start catch-up before restarting.
+Use completed scan dates and error counts from `zpool status` for the
+first execution proof. Both new-window runs remain pending.
