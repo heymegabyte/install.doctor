@@ -206,12 +206,14 @@ describe("Workstation TypeScript Daemons", () => {
     }
   });
 
-  it("attaches public machine credentials only to the Nexus package groups", async () => {
+  it("isolates public group and APT Nexus machine credentials", async () => {
     const port = await allocateRandomPort();
     const cacheDir = mkdtempSync(join(tmpdir(), "mb-public-nexus-"));
     tempDirs.push(cacheDir);
     writeFileSync(join(cacheDir, "nexus-public-access-client-id"), "fixture-public-id");
     writeFileSync(join(cacheDir, "nexus-public-access-client-secret"), "fixture-public-secret");
+    writeFileSync(join(cacheDir, "nexus-access-client-id"), "fixture-apt-id");
+    writeFileSync(join(cacheDir, "nexus-access-client-secret"), "fixture-apt-secret");
     const mockFetch = `
       const original = globalThis.fetch;
       globalThis.fetch = (target, opts) => {
@@ -220,7 +222,10 @@ describe("Workstation TypeScript Daemons", () => {
           const approved = /^\\/repository\\/(npm-group|pypi-group)\\//.test(url.pathname);
           const credential = opts.headers["CF-Access-Client-Id"] === "fixture-public-id"
             && opts.headers["CF-Access-Client-Secret"] === "fixture-public-secret";
-          if (approved !== credential || (approved && opts.redirect !== "error")) {
+          const apt = url.pathname.startsWith("/repository/apt-ubuntu-proxy/dists/") && !url.search;
+          const aptCredential = opts.headers["CF-Access-Client-Id"] === "fixture-apt-id"
+            && opts.headers["CF-Access-Client-Secret"] === "fixture-apt-secret";
+          if (approved !== credential || apt !== aptCredential || ((approved || apt) && opts.redirect !== "error")) {
             return Promise.resolve(new Response("bad credential routing", { status: 500 }));
           }
           if (url.pathname.endsWith("/fallback-fixture")) return Promise.reject(new Error("Nexus redirect refused"));
@@ -243,11 +248,14 @@ describe("Workstation TypeScript Daemons", () => {
     children.push(proc);
     const base = `http://127.0.0.1:${port}`;
     await waitForHttpReady(base + "/healthz");
-    for (const group of ["npm-group", "pypi-group", "apt-ubuntu"]) {
+    for (const group of ["npm-group", "pypi-group", "apt-ubuntu", "apt-ubuntu-proxy/dists", "apt-ubuntu-proxy/admin"]) {
       const result = await fetch(`${base}/repository/${group}/package-fixture`);
       assert.equal(result.status, 200);
       assert.equal(await result.text(), "nexus fixture");
     }
+    const query = await fetch(base + "/repository/apt-ubuntu-proxy/dists/package-fixture?extra=1");
+    assert.equal(query.status, 200);
+    assert.equal(await query.text(), "nexus fixture");
     const fallback = await fetch(base + "/repository/npm-group/fallback-fixture");
     assert.equal(fallback.status, 200);
     assert.equal(await fallback.text(), "public fixture");

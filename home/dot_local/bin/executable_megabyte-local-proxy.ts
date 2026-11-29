@@ -432,7 +432,7 @@ function isNpmHtml(repositoryName: string, contentType: string | undefined): boo
 
 function nexusAccessHeaders(
   target: URL,
-  purpose: "npm" | "public",
+  purpose: "npm" | "public" | "apt",
 ): Record<string, string> {
   const directory = process.env.CREDENTIALS_DIRECTORY;
   if (!directory || target.origin !== "https://nexus.megabyte.space" ||
@@ -440,13 +440,17 @@ function nexusAccessHeaders(
 
   const path = decodeURIComponent(target.pathname);
   if (path.includes("%") || path.includes("\\") || path.split("/").some((segment) => segment === "." || segment === "..")) return {};
-  const allowed = purpose === "npm"
-    ? target.pathname.startsWith("/repository/npm-hosted/")
-    : /^\/repository\/(npm-group|pypi-group)\//.test(target.pathname);
+  const aptArtifact = /^\/repository\/(apt-ubuntu-proxy|apt-security-proxy)\/(dists|pool)\/(.+)$/.exec(target.pathname);
+  const allowed = purpose === "apt"
+    ? !target.search && aptArtifact?.[3].split("/").every((segment) => /^[a-zA-Z0-9_+.~:-]+$/.test(decodeURIComponent(segment)))
+    : purpose === "npm"
+      ? target.pathname.startsWith("/repository/npm-hosted/")
+      : /^\/repository\/(npm-group|pypi-group)\//.test(target.pathname);
   if (!allowed) return {};
 
-  const idFile = join(directory, `nexus-${purpose}-access-client-id`);
-  const secretFile = join(directory, `nexus-${purpose}-access-client-secret`);
+  const prefix = purpose === "apt" ? "nexus-access" : `nexus-${purpose}-access`;
+  const idFile = join(directory, prefix + "-client-id");
+  const secretFile = join(directory, prefix + "-client-secret");
   if (!existsSync(idFile) && !existsSync(secretFile)) return {};
   const id = readFileSync(idFile, "utf8").trim();
   const secret = readFileSync(secretFile, "utf8").trim();
@@ -593,13 +597,26 @@ async function fetchUpstreamArtifact(
     headers["accept-encoding"] = "identity";
     if (incomingHeaders["if-range"]) headers["if-range"] = incomingHeaders["if-range"];
   }
-  const accessHeaders = nexusAccessHeaders(new URL(targetUrl), "public");
+  const target = new URL(targetUrl);
+  const accessHeaders = { ...nexusAccessHeaders(target, "public"), ...nexusAccessHeaders(target, "apt") };
   const response = await fetch(targetUrl, {
     method: "GET",
     headers: { ...headers, ...accessHeaders },
     redirect: Object.keys(accessHeaders).length ? "error" : "follow",
     signal: AbortSignal.timeout(CONFIG.upstreamTimeoutMs),
   });
+  if (response.redirected) {
+    const destination = new URL(response.url);
+    if (destination.hostname.endsWith(".cloudflareaccess.com") &&
+        destination.pathname.startsWith("/cdn-cgi/access/login/")) {
+      await response.body?.cancel();
+      return {
+        status: 401,
+        contentType: "text/plain",
+        body: Buffer.from("Package repository requires machine authentication\n"),
+      };
+    }
+  }
   const arrayBuffer = await response.arrayBuffer();
   return {
     status: response.status,
