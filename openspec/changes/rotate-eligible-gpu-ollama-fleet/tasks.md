@@ -208,3 +208,12 @@ remove the newly owned drop-in, reload systemd, and restart Ollama.
   after the run. The installed shared canary matches the candidate.
   This records the test budget, not a production request limit or
   proof of hosted multiworker capacity.
+
+- [x] Prevent the opt-in host post-install path from replacing the
+  hardened origin with its earlier inline proxy. Verify the existing
+  managed origin with enrolled authentication and leave registration
+  to the authorized controller. November 29 checks passed against
+  the live Legion, Omen, and Mac origins. A missing or wrong credential
+  failed on Legion without creating or overwriting it. Default-off
+  provisioning remained inert in all 16 policy checks. Hosted gateway
+  verification remains open while its liveliness route returns 530.
