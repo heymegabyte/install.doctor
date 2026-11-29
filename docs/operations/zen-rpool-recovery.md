@@ -69,10 +69,15 @@ returned no SSH host key. Prometheus returned no current Zen `up`
 series. Current pool health is unknown. Resume read-only assessment
 from an authenticated local console or restored wired management.
 
-The prior isolated reconstruction from primary PBS reached an
-EFI-booted ZFS recovery userspace with a verified kernel module index
-and package database. Separate Wasabi drills fully extracted the
-matching boot, EFI, root, dpkg, APT, and local archives. The open boot
-gate is a reconstruction directly from the offsite copy and validation
-of physical boot, Secure Boot, and workload behavior when the host is
-available. [Zen reconstruction and boot evidence](https://github.com/heymegabyte/zen.megabyte.space/blob/07b4584/evidence/2026-11-27-pbs-recovery.md#isolated-boot-from-the-reconstructed-zfs-and-uefi-disk-passed).
+The prior isolated reconstruction from primary PBS reached an EFI-booted
+ZFS recovery userspace. On November 29 at 18:58 UTC, a second rehearsal
+booted directly from the protected Wasabi boot and OS archives. It used
+a network-isolated OVMF guest and verified the restored kernel module
+index and dpkg digest. Proxmox independently confirmed that the scratch
+dataset, test pool, loop attachment and temporary key were gone.
+
+The remaining boot gates are physical boot, production Secure Boot and
+ordinary workload behavior. The verified offsite rehearsal used the
+receiver's existing PBS binding. Offline credential recovery and a
+fresh authenticated host assessment also remain open.
+[Wasabi reconstruction and boot evidence](https://github.com/heymegabyte/zen.megabyte.space/blob/8b81c3d/evidence/2026-11-27-pbs-recovery.md#wasabi-uefi-reconstruction-accepted).
