@@ -32,5 +32,7 @@ profile install-doctor-ollama-nvidia {
   ptrace (read,readby) peer=install-doctor-ollama-nvidia,
   ptrace (readby) peer=unconfined,
   signal (send,receive) peer=install-doctor-ollama-nvidia,
+  # Keep model runners releasable when systemd stacks the Ollama profile.
+  signal (send,receive) set=(kill) peer="install-doctor-ollama-nvidia//&unconfined",
   signal (receive) peer=unconfined,
 }
