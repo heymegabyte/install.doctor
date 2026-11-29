@@ -234,3 +234,11 @@ No origin restart or gateway registration was required for adoption.
   rejection of a concurrent writer and a successful retry. Writers
   must share the catalog directory lock or be serialized by the
   controller. The hosted catalog was not changed.
+
+- [x] Require explicit authenticated readiness before editing an active
+  catalog. Keep read-only planning and disposable staged editing
+  explicit. All 23 fixtures passed, including a saturated origin
+  reporting inconsistent readiness. A separate live Legion loopback
+  probe enrolled one disposable route, reapplied with zero additions,
+  and preserved the synthetic cloud provider reference. The hosted
+  controller and live catalog were outside that canary.

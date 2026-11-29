@@ -7,7 +7,7 @@ set -euo pipefail
 
 usage() {
   cat >&2 <<'EOF'
-Usage: reconcile-litellm-ollama-fleet.sh CONFIG --api-base URL --rpm NUMBER [--template-model MODEL] [--require-ready]
+Usage: reconcile-litellm-ollama-fleet.sh CONFIG --api-base URL --rpm NUMBER [--template-model MODEL] MODE
 
 Adds one deployment per model alias that already has an exact template
 (default: ollama_chat/qwen2.5:7b-instruct). Prints the number added.
@@ -15,6 +15,8 @@ Adds one deployment per model alias that already has an exact template
 --require-ready checks /admissionz with OLLAMA_GATEWAY_TOKEN. Set
 OLLAMA_GATEWAY_ADMISSION_ORIGINS to a comma-separated list of trusted
 origins before running from the gateway network.
+--plan prints the count without modifying the catalog.
+--offline-stage edits only a disposable *.staged.yaml catalog copy.
 EOF
 }
 
@@ -29,7 +31,7 @@ shift
 api_base=
 rpm=
 template_model=
-require_ready=0
+mode=
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -51,8 +53,9 @@ while [ "$#" -gt 0 ]; do
       template_model=$2
       shift 2
       ;;
-    --require-ready)
-      require_ready=1
+    --require-ready|--plan|--offline-stage)
+      [ -z "$mode" ] || die 'select exactly one catalog mode'
+      mode=$1
       shift
       ;;
     -h|--help)
@@ -64,6 +67,14 @@ while [ "$#" -gt 0 ]; do
 done
 
 [ -n "$template_model" ] || template_model="ollama_chat/qwen2.5:7b-instruct"
+
+[ -n "$mode" ] || die 'select --require-ready, --plan, or --offline-stage'
+if [ "$mode" = --offline-stage ]; then
+  case "$config" in
+    *.staged.yaml) ;;
+    *) die '--offline-stage requires a *.staged.yaml catalog copy' ;;
+  esac
+fi
 
 [ -n "$api_base" ] || die '--api-base is required'
 [ -n "$rpm" ] || die '--rpm is required'
@@ -87,7 +98,7 @@ case "$api_base" in
   *[[:space:]]*|*'#'*|*'?'*) die '--api-base contains unsupported URL characters' ;;
 esac
 
-if [ "$require_ready" -eq 1 ]; then
+if [ "$mode" = --require-ready ]; then
   command -v node >/dev/null 2>&1 || die 'node is required for the admission probe'
   node --input-type=module - "$api_base" <<'JS_PROBE'
 const reject = (message) => {
@@ -117,7 +128,8 @@ try {
   });
   if (response.status !== 200) reject("origin admission returned HTTP " + response.status);
   const status = await response.json();
-  if (status?.available !== true || status?.draining !== false) {
+  if (status?.available !== true || status?.draining !== false ||
+      !Number.isSafeInteger(status?.inFlight) || status.inFlight < 0 || status.inFlight >= 2) {
     reject("origin admission did not report ready");
   }
 } catch {
@@ -126,7 +138,7 @@ try {
 JS_PROBE
 fi
 
-python3 - "$config" "$api_base" "$rpm" "$template_model" <<'PY'
+python3 - "$config" "$api_base" "$rpm" "$template_model" "$mode" <<'PY'
 import copy
 import fcntl
 import os
@@ -138,7 +150,7 @@ from urllib.parse import urlparse
 
 import yaml
 
-path, api_base, rpm_text, template_model = sys.argv[1:]
+path, api_base, rpm_text, template_model, mode = sys.argv[1:]
 rpm = int(rpm_text)
 host_part = urlparse(api_base).hostname or api_base
 origin_slug = re.sub(r"[^a-z0-9]+", "-", host_part.lower()).strip("-") or "node"
@@ -221,8 +233,8 @@ for alias, template in templates.items():
         model_info.pop("description", None)
     additions.append(deployment)
 
-if not additions:
-    print(0)
+if mode == "--plan" or not additions:
+    print(len(additions))
     raise SystemExit(0)
 
 models.extend(additions)

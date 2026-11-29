@@ -29,7 +29,7 @@ fi
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-CFG="$TMP/config.yaml"
+CFG="$TMP/config.staged.yaml"
 
 fact() { printf '%s\n' "$FACTS" | awk -v k="$1" '$1 == k { print $2; exit }'; }
 
@@ -74,7 +74,7 @@ model_list:
     litellm_params:
       model: deepseek/deepseek-chat
 YAML
-out="$(bash "$RECONCILE" "$CFG" --api-base https://ollama.example.test --rpm 40)"
+out="$(bash "$RECONCILE" "$CFG" --offline-stage --api-base https://ollama.example.test --rpm 40)"
 FACTS="$(facts_of "$CFG")"
 [ "$out" = "1" ] && pass "adds exactly one deployment for the templated alias" || fail "expected 1 added, got '$out'"
 [ "$(fact COUNT)" = "3" ] && pass "appends one entry (2 -> 3), never duplicates the non-template model" || fail "expected 3 entries, got '$(fact COUNT)'"
@@ -98,7 +98,7 @@ model_list:
       api_base: https://ollama.example.test
 YAML
 before="$(cat "$CFG")"
-out="$(bash "$RECONCILE" "$CFG" --api-base https://ollama.example.test --rpm 60)"
+out="$(bash "$RECONCILE" "$CFG" --offline-stage --api-base https://ollama.example.test --rpm 60)"
 [ "$out" = "0" ] && pass "already-enrolled origin returns 0 (no re-add)" || fail "expected 0 for enrolled origin, got '$out'"
 [ "$(cat "$CFG")" = "$before" ] && pass "idempotent: enrolled origin leaves the config byte-for-byte unchanged" || fail "enrolled origin rewrote the config"
 
@@ -109,7 +109,7 @@ model_list:
     litellm_params:
       model: deepseek/deepseek-chat
 YAML
-out="$(bash "$RECONCILE" "$CFG" --api-base https://ollama.example.test --rpm 60)"
+out="$(bash "$RECONCILE" "$CFG" --offline-stage --api-base https://ollama.example.test --rpm 60)"
 FACTS="$(facts_of "$CFG")"
 [ "$out" = "0" ] && pass "no eligible qwen template -> 0 added" || fail "expected 0 when no template, got '$out'"
 [ "$(fact COUNT)" = "1" ] && pass "no eligible template leaves the list at 1 entry (nothing invented)" || fail "expected 1 entry, got '$(fact COUNT)'"
@@ -125,11 +125,27 @@ model_list:
       id: ollama-coder-legion-rtx4080
       description: Legion RTX 4080 node
 YAML
-out="$(bash "$RECONCILE" "$CFG" --api-base https://ollama-omen.example.test --rpm 60 --template-model ollama_chat/qwen2.5-coder:14b)"
+out="$(bash "$RECONCILE" "$CFG" --offline-stage --api-base https://ollama-omen.example.test --rpm 60 --template-model ollama_chat/qwen2.5-coder:14b)"
 FACTS="$(facts_of "$CFG")"
 [ "$out" = "1" ] && pass "supports explicit --template-model (qwen2.5-coder:14b)" || fail "expected 1 added for explicit template-model, got '$out'"
 [ "$(fact LAST_MODEL)" = "ollama_chat/qwen2.5-coder:14b" ] && pass "added deployment preserves requested template model" || fail "added model is '$(fact LAST_MODEL)'"
 [ "$(fact LAST_INFO_ID)" = "ollama-coder-ollama-omen-example-test" ] && pass "derives unique model_info.id per enrolled origin" || fail "unexpected LAST_INFO_ID '$(fact LAST_INFO_ID)'"
+
+catalog="$TMP/active.yaml"
+cp "$CFG" "$catalog"
+before="$(cat "$catalog")"
+if bash "$RECONCILE" "$catalog" --api-base https://plan.example.test --rpm 20 >/dev/null 2>&1 ||
+  bash "$RECONCILE" "$catalog" --offline-stage --api-base https://plan.example.test --rpm 20 >/dev/null 2>&1; then
+  fail "active catalog accepted an unverified write"
+else
+  pass "active catalog rejects missing mode and offline activation"
+fi
+out="$(bash "$RECONCILE" "$catalog" --plan --api-base https://plan.example.test --rpm 20 --template-model ollama_chat/qwen2.5-coder:14b)"
+if [[ "$out" == 1 && "$(cat "$catalog")" == "$before" ]]; then
+  pass "plan reports additions and leaves the active catalog unchanged"
+else
+  fail "plan did not preserve the active catalog"
+fi
 
 if python3 - "$RECONCILE" "$CFG" <<'PY_LOCK'
 import fcntl
@@ -143,7 +159,7 @@ catalog = Path(name)
 original = catalog.read_bytes()
 catalog.chmod(0o640)
 command = ["bash", script, name, "--api-base", "https://new-fixture.example.test",
-           "--rpm", "60", "--template-model", "ollama_chat/qwen2.5-coder:14b"]
+           "--rpm", "60", "--offline-stage", "--template-model", "ollama_chat/qwen2.5-coder:14b"]
 
 directory = os.open(catalog.parent, os.O_RDONLY | os.O_DIRECTORY)
 try:
@@ -176,6 +192,7 @@ import { createServer } from "node:http";
 const [script, config] = process.argv.slice(2);
 const catalog = "model_list:\n  - model_name: local\n    litellm_params:\n      model: ollama_chat/qwen2.5:7b-instruct\n";
 let status = 403;
+let busy = 0;
 let requests = 0;
 let receivedRoute;
 let receivedAuth;
@@ -184,7 +201,7 @@ const server = createServer((request, response) => {
   receivedRoute = request.url;
   receivedAuth = request.headers.authorization;
   response.writeHead(status, { "Content-Type": "application/json" });
-  response.end(JSON.stringify({ available: status === 200, draining: status === 503 }));
+  response.end(JSON.stringify({ available: status === 200, draining: status === 503, inFlight: busy }));
 });
 server.listen(0, "127.0.0.1");
 await once(server, "listening");
@@ -205,6 +222,10 @@ try {
     assert.equal(readFileSync(config, "utf8"), catalog);
   }
   status = 200;
+  busy = 2;
+  assert.equal(await reconcile(origin), 2);
+  assert.equal(readFileSync(config, "utf8"), catalog);
+  busy = 1;
   assert.equal(await reconcile(origin), 0);
   assert.ok(readFileSync(config, "utf8").includes(origin));
   assert.equal(receivedRoute, "/admissionz");
