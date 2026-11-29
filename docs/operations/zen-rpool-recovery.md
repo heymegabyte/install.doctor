@@ -68,3 +68,11 @@ The enrolled SSH route timed out before the banner and a LAN probe
 returned no SSH host key. Prometheus returned no current Zen `up`
 series. Current pool health is unknown. Resume read-only assessment
 from an authenticated local console or restored wired management.
+
+The prior isolated reconstruction from primary PBS reached an
+EFI-booted ZFS recovery userspace with a verified kernel module index
+and package database. Separate Wasabi drills fully extracted the
+matching boot, EFI, root, dpkg, APT, and local archives. The open boot
+gate is a reconstruction directly from the offsite copy and validation
+of physical boot, Secure Boot, and workload behavior when the host is
+available. [Zen reconstruction and boot evidence](https://github.com/heymegabyte/zen.megabyte.space/blob/07b4584/evidence/2026-11-27-pbs-recovery.md#isolated-boot-from-the-reconstructed-zfs-and-uefi-disk-passed).
