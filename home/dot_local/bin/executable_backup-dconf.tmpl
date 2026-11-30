@@ -5,9 +5,11 @@
 {{ includeTemplate "universal/logg" }}
 
 settings_dir="${XDG_CONFIG_HOME:-$HOME/.config}/dconf/settings"
+managed_settings_dir=$settings_dir
 if [[ -d $settings_dir ]]; then
+  settings_dir=$(cd -- "$settings_dir" && pwd -P) || exit 1
   backup_dir=$(mktemp -d) || exit 1
-  if ! cp -Rp -- "$settings_dir" "$backup_dir/"; then
+  if ! cp -Rp -- "$settings_dir" "$backup_dir/settings"; then
     gum log -sl error "Failed to copy dconf settings into $backup_dir"
     exit 1
   fi
@@ -29,7 +31,7 @@ for settings_file in "$settings_dir"/*; do
     exit 1
   fi
   gum log -sl info "Saved new configuration to $settings_file"
-  chezmoi diff "$settings_file" || true
+  chezmoi diff "$managed_settings_dir/${settings_file##*/}" || true
 done
 
 {{ end -}}
