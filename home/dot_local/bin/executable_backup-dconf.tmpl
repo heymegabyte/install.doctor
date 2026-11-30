@@ -4,24 +4,32 @@
 {{ includeTemplate "universal/profile" }}
 {{ includeTemplate "universal/logg" }}
 
-### Create backups
-if [ -d "${XDG_CONFIG_HOME:-$HOME/.config}/dconf/settings" ]; then
-  DCONF_TMP="$(mktemp)"
-  gum log -sl info 'Moving ~/.config/dconf/settings to '"$DCONF_TMP"
-  cp -rf "${XDG_CONFIG_HOME:-$HOME/.config}/dconf/settings" "$DCONF_TMP"
+settings_dir="${XDG_CONFIG_HOME:-$HOME/.config}/dconf/settings"
+if [[ -d $settings_dir ]]; then
+  backup_dir=$(mktemp -d) || exit 1
+  if ! cp -Rp -- "$settings_dir" "$backup_dir/"; then
+    gum log -sl error "Failed to copy dconf settings into $backup_dir"
+    exit 1
+  fi
+  gum log -sl info "Saved prior dconf settings in $backup_dir"
 fi
 
-### Ensure ~/.config/dconf/settings exists
-mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/dconf/settings"
-
-### Overwrite ~/.config/dconf/settings configurations so we can diff with Chezmoi
-find "${XDG_CONFIG_HOME:-$HOME/.config}/dconf/settings" -mindepth 1 -maxdepth 1 -type f | while read DCONF_CONFIG_FILE; do
-  DCONF_SETTINGS_ID="/$(basename "$DCONF_CONFIG_FILE" | sed 's/\./\//g')/"
-  gum log -sl info 'Dumping '"$DCONF_SETTINGS_ID"' to '"$DCONF_CONFIG_FILE"
-  dconf dump "$DCONF_SETTINGS_ID" > "$DCONF_CONFIG_FILE"
-  gum log -sl info 'Saved new configuration to '"$DCONF_CONFIG_FILE"
-  gum log -sl info 'Printing diff for '"$DCONF_CONFIG_FILE"
-  chezmoi diff "$DCONF_CONFIG_FILE" || true
+mkdir -p -- "$settings_dir" || exit 1
+shopt -s nullglob dotglob
+for settings_file in "$settings_dir"/*; do
+  [[ -f $settings_file && ! -L $settings_file ]] || continue
+  [[ ${settings_file##*/} != .dconf-export.* ]] || continue
+  settings_id="/$(basename "$settings_file" | sed 's/\./\//g')/"
+  pending=$(mktemp "$settings_dir/.dconf-export.XXXXXX") || exit 1
+  if ! cp -p -- "$settings_file" "$pending" ||
+     ! dconf dump "$settings_id" > "$pending" ||
+     ! mv -f -- "$pending" "$settings_file"; then
+    rm -f -- "$pending"
+    gum log -sl error "Failed to refresh dconf settings for $settings_id"
+    exit 1
+  fi
+  gum log -sl info "Saved new configuration to $settings_file"
+  chezmoi diff "$settings_file" || true
 done
 
 {{ end -}}
