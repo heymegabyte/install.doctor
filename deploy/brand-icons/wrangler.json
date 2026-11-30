@@ -1,0 +1,54 @@
+{
+  "name": "install-doctor-brand-icons",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ICONS",
+    "run_worker_first": true
+  },
+  "routes": [
+    {
+      "pattern": "install.doctor/favicon.ico*",
+      "zone_name": "install.doctor"
+    },
+    {
+      "pattern": "install.doctor/favicon-16x16.png*",
+      "zone_name": "install.doctor"
+    },
+    {
+      "pattern": "install.doctor/favicon-32x32.png*",
+      "zone_name": "install.doctor"
+    },
+    {
+      "pattern": "install.doctor/apple-touch-icon.png*",
+      "zone_name": "install.doctor"
+    },
+    {
+      "pattern": "install.doctor/android-chrome-192x192.png*",
+      "zone_name": "install.doctor"
+    },
+    {
+      "pattern": "install.doctor/android-chrome-512x512.png*",
+      "zone_name": "install.doctor"
+    },
+    {
+      "pattern": "install.doctor/assets/img/manifest/manifest-icon-192.maskable.png*",
+      "zone_name": "install.doctor"
+    },
+    {
+      "pattern": "install.doctor/assets/img/manifest/manifest-icon-512.maskable.png*",
+      "zone_name": "install.doctor"
+    },
+    {
+      "pattern": "install.doctor/mstile-150x150.png*",
+      "zone_name": "install.doctor"
+    },
+    {
+      "pattern": "install.doctor/manifest.json*",
+      "zone_name": "install.doctor"
+    }
+  ]
+}
