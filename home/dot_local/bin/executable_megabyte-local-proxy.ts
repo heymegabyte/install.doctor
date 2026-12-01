@@ -650,6 +650,10 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
     /^(?:@|%40)theme(?:-tools|\.tools)(?:\/|%2f)/i.test(relativePath);
   const cacheKey = `${repositoryName}/${relativePath}|accept=${acceptDiscriminator}`;
   const immutable = isImmutableArtifact(repositoryName, relativePath);
+  const npmArchive = (repositoryName === "npm-group" || repositoryName === "npm-proxy") &&
+    (relativePath.split("?", 1)[0] ?? "").toLowerCase().endsWith(".tgz");
+  const hasInvalidArtifactType = (contentType: string | undefined) =>
+    npmArchive && contentType?.split(";", 1)[0]?.trim().toLowerCase() === "text/html";
   const { blobPath, headerPath } = resolveCachePaths(
     immutable ? CONFIG.blobsDir : CONFIG.metadataDir,
     cacheKey,
@@ -658,6 +662,9 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
   if (existsSync(blobPath) && existsSync(headerPath)) {
     try {
       const metadata = JSON.parse(readFileSync(headerPath, "utf8")) as CacheEntryMetadata;
+      if (hasInvalidArtifactType(metadata.content_type)) {
+        throw new Error("Cached npm archive has an HTML content type");
+      }
       const nowSeconds = Date.now() / 1000;
       if ((!nexusOnlyNpmScope || metadata.source === "MISS-VIA-NEXUS") &&
         (immutable || nowSeconds - metadata.ts < CONFIG.metadataFreshTtlSeconds)) {
@@ -708,6 +715,7 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
   for (const candidate of candidates) {
     try {
       const remote = await fetchUpstreamArtifact(candidate.targetUrl, req.headers);
+      if (remote.status === 200 && hasInvalidArtifactType(remote.contentType)) continue;
       if (remote.status === 200) {
         const rewrittenPayload = rewriteRegistryMetadata(
           repositoryName,
@@ -745,6 +753,9 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
   if (existsSync(blobPath) && existsSync(headerPath)) {
     try {
       const metadata = JSON.parse(readFileSync(headerPath, "utf8")) as CacheEntryMetadata;
+      if (hasInvalidArtifactType(metadata.content_type)) {
+        throw new Error("Cached npm archive has an HTML content type");
+      }
       if (nexusOnlyNpmScope && metadata.source !== "MISS-VIA-NEXUS") {
         throw new Error("First-party npm cache entry has no Nexus provenance");
       }

@@ -32,6 +32,9 @@ test("an npm cache survives a Nexus outage and still serves cold public artifact
     if (request.url.startsWith("/public/")) upstreamRequests.push(request.url);
     if (request.url === "/public/is-number/-/is-number-7.0.0.tgz") {
       response.end(publicArchive);
+    } else if (request.url === "/repository/npm-group/is-number/-/is-number-7.0.0.tgz") {
+      response.setHeader("content-type", "text/html; charset=UTF-8");
+      response.end("<!doctype html><title>Access sign-in fixture</title>");
     } else if (!nexusAvailable) {
       response.writeHead(503).end();
     } else if (request.url === packagePath) {
@@ -140,6 +143,15 @@ test("an npm cache survives a Nexus outage and still serves cold public artifact
     assert.equal(rejected.headers.get("x-megabyte-cache"), "MISS-ERROR");
     await rejected.arrayBuffer();
   }
-  assert.deepEqual(await read("/repository/npm-group/is-number/-/is-number-7.0.0.tgz", "MISS-VIA-UPSTREAM"), publicArchive);
+  const publicTarball = "/repository/npm-group/is-number/-/is-number-7.0.0.tgz";
+  const badDigest = createHash("sha256").update(publicTarball.slice("/repository/".length) + "|accept=*/*").digest("hex");
+  const badShard = join(cache, "local-proxy", "blobs", badDigest.slice(0, 2));
+  mkdirSync(badShard, { recursive: true });
+  writeFileSync(join(badShard, badDigest + ".bin"), "<!doctype html>");
+  writeFileSync(join(badShard, badDigest + ".hdr.json"), JSON.stringify({
+    content_type: "text/html; charset=UTF-8", source: "MISS-VIA-NEXUS", ts: Date.now() / 1000,
+  }));
+  assert.deepEqual(await read(publicTarball, "MISS-VIA-UPSTREAM"), publicArchive);
+  assert.deepEqual(await read(publicTarball, "HIT-LOCAL"), publicArchive);
   assert.deepEqual(upstreamRequests, ["/public/is-number/-/is-number-7.0.0.tgz"]);
 });
