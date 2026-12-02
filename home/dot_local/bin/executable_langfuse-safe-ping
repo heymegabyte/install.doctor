@@ -4,6 +4,7 @@
 
 set -euo pipefail
 umask 077
+export PATH="$HOME/.local/bin:$HOME/.volta/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 langfuse_url="${LANGFUSE_HOST:-${LANGFUSE_BASEURL:-https://us.cloud.langfuse.com}}"
 langfuse_url="${langfuse_url%/}"
@@ -17,9 +18,20 @@ if ! mkdir -p -- "$spool_dir" 2>/dev/null; then
 fi
 
 if command -v node >/dev/null 2>&1 && [ -f "$client" ]; then
-  LANGFUSE_HOST="$langfuse_url" LANGFUSE_TIMEOUT_MS="$timeout_ms" LANGFUSE_SPOOL_DIR="$spool_dir" \
-    node --experimental-strip-types --input-type=module - "$client" <<'NODE' 2>/dev/null ||
-import { join } from 'node:path';
+  public_key="${LANGFUSE_PUBLIC_KEY:-}"
+  secret_key="${LANGFUSE_SECRET_KEY:-}"
+  if [[ "$langfuse_url" == "https://us.cloud.langfuse.com" && -z "$public_key" && -z "$secret_key" && -x "$HOME/.local/bin/get-secret" ]]; then
+    if ! public_key="$("$HOME/.local/bin/get-secret" LANGFUSE_PUBLIC_KEY 2>/dev/null)" ||
+       ! secret_key="$("$HOME/.local/bin/get-secret" LANGFUSE_SECRET_KEY 2>/dev/null)"; then
+      public_key=""
+      secret_key=""
+    fi
+  fi
+  node_options=(--experimental-strip-types)
+  if [[ "${OSTYPE:-}" == darwin* ]]; then node_options+=(--use-system-ca); fi
+  LANGFUSE_PUBLIC_KEY="$public_key" LANGFUSE_SECRET_KEY="$secret_key" \
+    LANGFUSE_HOST="$langfuse_url" LANGFUSE_TIMEOUT_MS="$timeout_ms" LANGFUSE_SPOOL_DIR="$spool_dir" \
+    node "${node_options[@]}" --input-type=module - "$client" <<'NODE' 2>/dev/null ||
 import { pathToFileURL } from 'node:url';
 
 const [clientPath] = process.argv.slice(2);
@@ -27,7 +39,6 @@ const { LangfuseSafeClient } = await import(pathToFileURL(clientPath).href);
 const client = new LangfuseSafeClient({
   timeoutMs: Number(process.env.LANGFUSE_TIMEOUT_MS),
   baseUrl: process.env.LANGFUSE_HOST,
-  spoolFilePath: join(process.env.LANGFUSE_SPOOL_DIR, 'traces.jsonl'),
 });
 const health = await client.probeHealth();
 const authenticated = Boolean(process.env.LANGFUSE_PUBLIC_KEY && process.env.LANGFUSE_SECRET_KEY);
