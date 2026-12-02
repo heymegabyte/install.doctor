@@ -1402,6 +1402,24 @@ if [ -n "$MISE_NODE_BIN" ] && [ -d "$MISE_NODE_BIN" ]; then
   done
 fi
 
+# Keep new Claude artifacts private without changing the umask of Bash tools.
+if [ "$(uname -s)" = Linux ] && command -v claude >/dev/null 2>&1; then
+  claude_projects="$HOME/.claude/projects"
+  if command -v getfacl >/dev/null 2>&1 && command -v setfacl >/dev/null 2>&1 \
+    && [ ! -L "$HOME/.claude" ] && [ ! -L "$claude_projects" ]; then
+    if [ ! -e "$claude_projects" ]; then
+      install -d -m 0700 "$claude_projects" || warn 'Unable to create the Claude project directory'
+    fi
+    if [ -d "$claude_projects" ] && [ -O "$claude_projects" ] \
+      && claude_projects_acl="$(getfacl -cp -- "$claude_projects" 2>/dev/null)"; then
+      if ! printf '%s\n' "$claude_projects_acl" | grep -q '^default:'; then
+        setfacl -m 'd:u::rwx,d:g::---,d:o::---' -- "$claude_projects" \
+          || warn 'Unable to set default ACL for Claude artifacts'
+      fi
+    fi
+  fi
+fi
+
 # Configure OpenCode with LiteLLM (llm.megabyte.space) primary rail + DeepSeek direct fallback
 node - <<'NODE' || true
 const fs = require("node:fs");
