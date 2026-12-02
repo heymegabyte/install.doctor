@@ -13,3 +13,6 @@ network-concurrency=32
 prefix={{ .chezmoi.homeDir }}/.local/share/npm
 strict-peer-dependencies=false
 //registry.npmjs.org/:_authToken={{ if and (stat (joinPath .host.home ".config" "age" "chezmoi.txt")) (stat (joinPath .chezmoi.sourceDir ".chezmoitemplates" (printf "%s%s" "secrets-" .chezmoi.hostname) "NPM_TOKEN")) }}{{- includeTemplate (printf "%s%s" (printf "%s%s" "secrets-" .chezmoi.hostname) "/NPM_TOKEN") | decrypt | trim -}}{{ else if (env "NPM_TOKEN") }}{{- env "NPM_TOKEN" -}}{{ else }}${NPM_TOKEN}{{ end }}
+@theme.tools:registry=https://nexus.megabyte.space/repository/npm-group/
+@theme-tools:registry=https://nexus.megabyte.space/repository/npm-group/
+//nexus.megabyte.space/repository/npm-group/:_authToken=${NEXUS_NPM_TOKEN}
