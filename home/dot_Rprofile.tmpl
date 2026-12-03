@@ -1,0 +1,10 @@
+# @file ~/.Rprofile
+# @description Point R/CRAN package installation at the Megabyte Nexus r-group
+#   (blends hosted + proxy), mirroring how npm uses npm-group. Falls back to the
+#   canonical CRAN cloud mirror so installs keep working when Nexus is unreachable.
+local({
+  repos <- getOption("repos")
+  repos["MEGABYTE"] <- "https://nexus.megabyte.space/repository/r-group/"
+  repos["CRAN"] <- "https://cloud.r-project.org/"
+  options(repos = repos)
+})
