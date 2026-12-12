@@ -4141,7 +4141,8 @@ idRunVelornDesktopOperation() (
     const action = process.argv[2];
     if (result.schemaVersion !== 1) process.exit(2);
     if (result.status === "needed" && action === "check") process.exit(10);
-    if (result.status === "current" || result.status === "skipped" || (result.status === "installed" && action === "apply")) process.exit(0);
+    if (result.status === "skipped" && action !== "apply") process.exit(20);
+    if (result.status === "current" || (result.status === "installed" && action === "apply")) process.exit(0);
     process.exit(2);
   ' "$RESULT" "$ACTION"
 )
