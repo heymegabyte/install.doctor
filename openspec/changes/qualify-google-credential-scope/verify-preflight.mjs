@@ -11,11 +11,19 @@ const planPath = join(temp, "scope.json");
 const stub = `#!/usr/bin/env node
 const args = process.argv.slice(2);
 if (args[args.indexOf("--account") + 1] !== "operator@example.test") process.exit(7);
-if (process.env.CLOUDSDK_AUTH_ACCESS_TOKEN) process.exit(8);
+if (process.env.CLOUDSDK_AUTH_ACCESS_TOKEN || process.env.CLOUDSDK_API_ENDPOINT_OVERRIDES_IAM) process.exit(8);
 const mode = process.env.SCOPE_FIXTURE;
 if (mode === "reauth") {
   console.error("reauthentication required SYNTHETIC_PRIVATE_SENTINEL");
   process.exit(1);
+}
+if (args[0] === "config") {
+  const rows = {
+    "configured-impersonation": {auth: {impersonate_service_account: "SYNTHETIC_PRIVATE_SENTINEL"}},
+    "configured-endpoint": {api_endpoint_overrides: {iam: "SYNTHETIC_PRIVATE_SENTINEL"}},
+  };
+  console.log(JSON.stringify({core: {account: mode === "wrong-operator" ? "other@example.test" : "operator@example.test"}, ...rows[mode]}));
+  process.exit(0);
 }
 if (args[0] === "projects") {
   console.log(JSON.stringify({
@@ -39,6 +47,9 @@ try {
   for (const [mode, project, serviceAccount] of [
     ["ok", "verified", "verified"],
     ["reauth", "reauthentication_required", "unchecked"],
+    ["wrong-operator", "operator_account_mismatch", "unchecked"],
+    ["configured-impersonation", "identity_override_present", "unchecked"],
+    ["configured-endpoint", "identity_override_present", "unchecked"],
     ["wrong-parent", "scope_mismatch", "unchecked"],
     ["wrong-account", "verified", "scope_mismatch"],
     ["disabled", "verified", "scope_mismatch"],
@@ -48,13 +59,14 @@ try {
       env: {
         ...process.env, PATH: temp + delimiter + process.env.PATH, SCOPE_FIXTURE: mode,
         CLOUDSDK_AUTH_ACCESS_TOKEN: "SYNTHETIC_PRIVATE_SENTINEL",
+        CLOUDSDK_API_ENDPOINT_OVERRIDES_IAM: "SYNTHETIC_PRIVATE_SENTINEL",
       },
     });
     assert.equal(result.status, mode === "ok" ? 0 : 1, mode);
     assert.deepEqual(JSON.parse(result.stdout), { project, serviceAccount }, mode);
     assert.doesNotMatch(result.stdout + result.stderr, /SYNTHETIC_PRIVATE_SENTINEL/);
   }
-  console.log("Verified exact Google scope, reauthentication, disabled identity, and redaction.");
+  console.log("Verified exact Google scope, reauthentication, disabled identity, CLI override rejection, and redaction.");
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

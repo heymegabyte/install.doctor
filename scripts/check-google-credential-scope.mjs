@@ -20,7 +20,7 @@ function readGoogle(plan, args, format) {
     timeout: 15_000,
     maxBuffer: 128 * 1024,
     env: {
-      ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("CLOUDSDK_AUTH_"))),
+      ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name === "CLOUDSDK_CONFIG" || !name.startsWith("CLOUDSDK_"))),
       CLOUDSDK_CORE_DISABLE_PROMPTS: "1",
     },
   });
@@ -36,13 +36,30 @@ function readGoogle(plan, args, format) {
 }
 
 function preflight(plan) {
+  const configuration = readGoogle(plan, ["config", "list"], "json(core.account,auth,api_endpoint_overrides)");
+  if (configuration.status !== "read") {
+    return { project: configuration.status, serviceAccount: "unchecked" };
+  }
+  const row = configuration.row;
+  if (!row || typeof row !== "object" || Array.isArray(row)) {
+    return { project: "unverified", serviceAccount: "unchecked" };
+  }
+  if (row.core?.account !== plan.operatorAccount) {
+    return { project: "operator_account_mismatch", serviceAccount: "unchecked" };
+  }
+  const overrides = [row.auth, row.api_endpoint_overrides].filter(section => section !== undefined);
+  if (overrides.some(section => typeof section !== "object" || section === null ||
+      Array.isArray(section) || Object.keys(section).length > 0)) {
+    return { project: "identity_override_present", serviceAccount: "unchecked" };
+  }
+
   const project = readGoogle(plan, ["projects", "describe", plan.projectId],
     "json(projectId,projectNumber,parent,lifecycleState)");
   if (project.status !== "read") return { project: project.status, serviceAccount: "unchecked" };
-  const row = project.row;
-  if (row?.projectId !== plan.projectId || String(row.projectNumber) !== String(plan.projectNumber) ||
-      row.parent?.type !== plan.parent.type || String(row.parent.id) !== String(plan.parent.id) ||
-      row.lifecycleState !== "ACTIVE") {
+  const observedProject = project.row;
+  if (observedProject?.projectId !== plan.projectId || String(observedProject.projectNumber) !== String(plan.projectNumber) ||
+      observedProject.parent?.type !== plan.parent.type || String(observedProject.parent.id) !== String(plan.parent.id) ||
+      observedProject.lifecycleState !== "ACTIVE") {
     return { project: "scope_mismatch", serviceAccount: "unchecked" };
   }
 
