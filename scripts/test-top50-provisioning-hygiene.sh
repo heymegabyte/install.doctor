@@ -100,9 +100,9 @@ else
 fi
 
 # 10. Infisical secret resolution wired into get-secret and hiSHtory post-installx hook present
-if grep -q 'infisical secrets get' home/dot_local/bin/executable_get-secret \
+if bash scripts/test-get-secret-fail-closed.sh >/dev/null \
   && [ -x home/dot_local/bin/post-installx/executable_post-hishtory.sh ]; then
-  pass "10. Infisical Vault priority wired into get-secret and executable_post-hishtory.sh present"
+  pass "10. Infisical fail-closed contract verified and executable_post-hishtory.sh present"
 else
   fail "10. Infisical secret resolution in get-secret or executable_post-hishtory.sh missing"
 fi
