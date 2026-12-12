@@ -13,7 +13,12 @@ bash "$COMMAND" "$work/link"
 
 test ! -L "$work/link"
 test "$(cat "$work/link")" = preserved
-test "$(stat -f '%Lp' "$work/link" 2>/dev/null || stat -c '%a' "$work/link")" = 640
+if [ "$(uname -s)" = Darwin ]; then
+  mode=$(stat -f '%Lp' "$work/link")
+else
+  mode=$(stat -c '%a' -- "$work/link")
+fi
+test "$mode" = 640
 
 ln -s missing "$work/broken"
 if bash "$COMMAND" "$work/broken" >/dev/null 2>&1; then

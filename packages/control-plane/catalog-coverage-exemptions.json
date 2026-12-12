@@ -1,5 +1,4 @@
 {
-  "backrest": "Internal Restic + Backrest loopback backup orchestrator hook (post-backrest.sh) for encrypted Cloudflare R2 host backups; infrastructure backup plumbing rather than a browseable catalog app.",
   "coolify": "Internal Coolify Docker edge proxy, error-page health check, and Traefik dynamic compression/security-header convergence hook (post-coolify.sh); infrastructure container orchestration plumbing rather than a browseable catalog app.",
   "cloudflared": "In software.yml (the Cloudflare Tunnel daemon) but installed via a custom method with no package-manager provider column, so gen-catalog.mjs skips it (providerless entries are not browseable). Configured by post-cloudflared.sh; intentionally not in the App Store catalog.",
   "cua-driver": "Internal desktop automation driver and MCP registration hook (post-cua-driver.sh) installed automatically on desktop hosts via the official cua.ai installer; not a standalone user-browseable catalog app.",
