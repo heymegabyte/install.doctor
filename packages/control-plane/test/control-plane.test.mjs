@@ -2320,6 +2320,42 @@ void test('Stateless blueprint HTTP routes round-trip the canonical Markdown and
   assert.equal(typeof errorResponse.parse(await malformed.json()).error, 'string');
 });
 
+void test('Persisted blueprint preview detects stale revisions without changing desired state', async () => {
+  const app = await loadWorkerApp();
+  const env = { ...TEST_ENV, DB: testDatabase() };
+  const base = 'https://app.install.doctor/api/environment';
+  /** @type {unknown} */
+  const blueprint = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../aid-core/test/fixtures/environment-v1.json'), 'utf8'));
+  const tenant = 'tenant-blueprint-preview';
+  const headers = { authorization: `Bearer ${TEST_ENV.AID_ADMIN_TOKEN}`, 'content-type': 'application/json' };
+  const currentUrl = `${base}/current?tenant=${tenant}`;
+  const saved = await app.fetch(new Request(currentUrl, {
+    method: 'PUT', headers, body: JSON.stringify({ tenant, blueprint }),
+  }), env);
+  assert.equal(saved.status, 200);
+
+  const read = await app.fetch(new Request(currentUrl, { headers }), env);
+  assert.equal(read.status, 200);
+  const persisted = z.looseObject({ revision: z.string(), digest: z.string() });
+  const before = persisted.parse(await read.json());
+  assert.equal(before.revision, 'migration-source');
+
+  /** @param {string} expectedRevision */
+  function preview(expectedRevision) {
+    return app.fetch(new Request(`${base}/apply`, {
+      method: 'POST', headers, body: JSON.stringify({ tenant, observed: blueprint, dryRun: true, expectedRevision }),
+    }), env);
+  }
+  const stale = await preview('stale-revision');
+  assert.equal(stale.status, 409);
+  assert.equal(errorResponse.parse(await stale.json()).error, 'revision_mismatch');
+  const expected = await preview(before.revision);
+  assert.equal(expected.status, 200);
+  const proposal = z.looseObject({ applied: z.literal(false), desiredDigest: z.string(), changes: z.array(z.unknown()) });
+  assert.deepEqual(proposal.parse(await expected.json()).changes, []);
+  assert.deepEqual(persisted.parse(await (await app.fetch(new Request(currentUrl, { headers }), env)).json()), before);
+});
+
 void test('Control Plane security: desired-state metadata is authenticated and requests are bounded/correlated', async () => {
   const app = await loadWorkerApp();
 

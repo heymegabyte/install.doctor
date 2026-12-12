@@ -3,14 +3,14 @@ import { z } from 'zod';
 // Reuse aid-core's route contract (don't re-implement — MASTER-PROMPT §8). Relative import so
 // esbuild bundles the zero-dep contracts at deploy time; no workspace link needed.
 import {
-  ROUTES, chooseRoute, validateBlueprint, exportMarkdown, importMarkdown, blueprintDigest, aidProviderConfig, APP_URL, type Blueprint, type EnvironmentBlueprint,
+  ROUTES, chooseRoute, validateBlueprint, exportMarkdown, importMarkdown, blueprintDigest, aidProviderConfig, APP_URL, type EnvironmentBlueprint,
   predictIntentDistribution, createSpeculativeBranch, collapseSpeculativeBranch, evaporateSpeculativeBranch,
   evaluateEasterEgg, generateEdgeHeaders, calculateCadenceEntropy,
   analyzeFleetDrift, mintExecutionReceipt, verifyExecutionReceipt, rankSemanticCatalogMatches,
   productStatusPayload,
   type IntentKind, type EasterEggTriggerKind
 } from '../../aid-core/src/core';
-import { blueprintRoutes, diffBlueprints } from './blueprint-routes';
+import { blueprintRoutes, computeApplyPreview } from './blueprint-routes';
 import { Env, providerConfigured } from './env';
 import { reserveBudget, DEFAULT_CEILING_MICROS } from './budget';
 // Better Auth — O-series sign-in (GitHub + Google), fire #102. See ./auth.ts.
@@ -1404,22 +1404,22 @@ app.get('/api/environment/current', async (c) => {
   const query = EnvironmentReadQuery.safeParse({ tenant: c.req.query('tenant') || undefined });
   if (!query.success) return c.json({ error: 'invalid_request', issues: query.error.issues }, 400);
   const tenant = query.data.tenant;
-  const db = (c.env as Record<string, any>).DB;
+  const db = (c.env as { DB?: D1Database }).DB;
   if (!db) return c.json({ error: 'store_unavailable' }, 503);
   try {
-    const row = await db.prepare('SELECT markdown, updated_at FROM blueprints WHERE tenant = ?').bind(tenant).first();
+    const row = await db.prepare('SELECT markdown, updated_at FROM blueprints WHERE tenant = ?').bind(tenant).first<{ markdown: string; updated_at: string }>();
     if (!row) {
-      const cnt = await db.prepare('SELECT count(*) AS n FROM blueprints').first();
+      const cnt = await db.prepare('SELECT count(*) AS n FROM blueprints').first<{ n: number }>();
       return c.json({ error: 'not_found', tenant, stored: cnt?.n ?? 0 }, 404);
     }
     const bp = importMarkdown(row.markdown);
     // C12 "review the plan" (step 5): a compact structured summary so the dashboard can render an at-a-glance
     // breakdown synchronously with the markdown (no 2nd round-trip). Shape mirrors the blueprint subset the UI reads.
     const summary = {
-      defaults: { packages: bp.defaults?.packages ?? [] },
-      machines: (bp.machines ?? []).map((m) => ({ id: m.id, role: m.role })),
-      services: (bp.services ?? []).map((s) => ({ id: s.id, kind: s.kind })),
-      routing: { engine: bp.routing?.engine, preferredProvider: bp.routing?.preferredProvider, allowPremium: bp.routing?.allowPremium },
+      defaults: { packages: bp.defaults.packages },
+      machines: bp.machines.map((m) => ({ id: m.id, role: m.role })),
+      services: bp.services.map((s) => ({ id: s.id, kind: s.kind })),
+      routing: { engine: bp.routing.engine, preferredProvider: bp.routing.preferredProvider, allowPremium: bp.routing.allowPremium },
       privacy: bp.privacy,
       // C12/D06 — the plan's eager-vs-lazy install breakdown (desktop apps at setup · services · lazy CLIs).
       installModes: tallyInstallModes(bp),
@@ -1482,70 +1482,6 @@ app.put('/api/environment/current', async (c) => {
   }
 });
 
-// Bucket a diff (observed → desired) into reconciliation actions + a blast-radius count.
-// '+' = desired has it, observed lacks it → install; '-' = observed has it, desired drops it →
-// remove; '~' and scalar 'X → Y' changes → reconfigure.
-function planSummary(changes: ReadonlyArray<{ section: string; detail: string }>) {
-  let install = 0,
-    remove = 0,
-    reconfigure = 0;
-  for (const ch of changes) {
-    const c0 = ch.detail[0];
-    if (c0 === '+') install++;
-    else if (c0 === '-') remove++;
-    else reconfigure++;
-  }
-  return { total: changes.length, install, remove, reconfigure, noop: changes.length === 0 };
-}
-
-// Shared apply-PREVIEW computation (observed → desired for a tenant) — one owner for the dry-run plan,
-// reused by the tenant-in-body endpoint and the device-scoped one. Returns a {status, body} envelope so
-// each caller forwards it with c.json(). Invalid observed → 400, no stored desired → 404.
-async function computeApplyPreview(
-  db: any,
-  tenant: string,
-  observedRaw: unknown,
-  expectedRevision?: string,
-): Promise<{ status: number; body: Record<string, unknown> }> {
-  let observed: Blueprint;
-  try {
-    observed = validateBlueprint(observedRaw);
-  } catch (e) {
-    return { status: 400, body: { error: 'invalid_request', detail: e instanceof Error ? e.message : String(e) } };
-  }
-  const row = await db.prepare('SELECT markdown FROM blueprints WHERE tenant = ?').bind(tenant).first();
-  if (!row) return { status: 404, body: { error: 'no_desired_state', tenant, detail: 'no stored blueprint for this tenant — PUT /api/environment/current first' } };
-  const desired = importMarkdown(row.markdown);
-  // §3 invariant: execution must match the plan's expected revision. When the caller declares the
-  // revision it planned against, reject a STALE plan (desired has since moved) — P09, reject mistargeted
-  // jobs. Omitting expectedRevision preserves the prior unguarded preview behavior (back-compat).
-  if (expectedRevision !== undefined && expectedRevision !== '' && expectedRevision !== desired.revision)
-    return {
-      status: 409,
-      body: {
-        error: 'revision_mismatch',
-        tenant,
-        desiredRevision: desired.revision ?? null,
-        expectedRevision,
-        detail: 'the plan is stale — desired state has moved; re-pull (aid pull / aid up) and retry',
-      },
-    };
-  const changes = diffBlueprints(observed, desired);
-  return {
-    status: 200,
-    body: {
-      dryRun: true,
-      applied: false,
-      tenant,
-      desiredRevision: desired.revision,
-      desiredDigest: await blueprintDigest(desired),
-      observedDigest: await blueprintDigest(observed),
-      plan: planSummary(changes),
-      changes,
-    },
-  };
-}
-
 // Apply-PREVIEW (dry-run) — MASTER-PROMPT §9, seeds S02 (desired-vs-observed diff) / S03 (restore
 // preview) / S12 (impact + blast-radius before mutation). Given a machine's OBSERVED blueprint, compute
 // the PLAN to reconcile it to the tenant's STORED desired blueprint (install / remove / reconfigure)
@@ -1554,21 +1490,21 @@ async function computeApplyPreview(
 app.post('/api/environment/apply', async (c) => {
   const denied = await requireAdmin(c);
   if (denied) return denied;
-  const db = (c.env as Record<string, any>).DB;
+  const db = (c.env as { DB?: D1Database }).DB;
   if (!db) return c.json({ error: 'store_unavailable' }, 503);
   try {
     const parsed = EnvironmentApplyRequest.safeParse(await c.req.json());
     if (!parsed.success) return c.json({ error: 'invalid_request', issues: parsed.error.issues }, 400);
     const body = parsed.data;
     // Mutation cannot run in a Worker — only the device supervisor applies to a real machine. Fail closed.
-    if (body.dryRun === false) {
+    if (!body.dryRun) {
       return c.json(
         { error: 'apply_not_implemented', applied: false, detail: 'real apply runs on the on-device supervisor (Phase B); only dryRun preview is available from the control plane' },
         501,
       );
     }
     const result = await computeApplyPreview(db, body.tenant, body.observed, body.expectedRevision);
-    return c.json(result.body, result.status as any);
+    return c.json(result.body, result.status);
   } catch {
     return c.json({ error: 'invalid_request', detail: 'body must be JSON' }, 400);
   }
@@ -2056,7 +1992,7 @@ app.get('/api/device/current.md', async (c) => {
   }
 });
 app.post('/api/device/apply', async (c) => {
-  const db = (c.env as Record<string, any>).DB;
+  const db = (c.env as { DB?: D1Database }).DB;
   if (!db) return c.json({ error: 'store_unavailable' }, 503);
   const dev = await resolveDevice(db, c.req.header('authorization'));
   if (!dev) return c.json({ error: 'unauthorized' }, 401);
@@ -2073,7 +2009,7 @@ app.post('/api/device/apply', async (c) => {
   }
   const result = await computeApplyPreview(db, dev.tenant, body.observed, body.expectedRevision);
   if (result.status === 200) result.body.deviceId = dev.deviceId;
-  return c.json(result.body, result.status as any);
+  return c.json(result.body, result.status);
 });
 
 // --- History (S14 run registration, S15 searchable replay) — a device REPORTS each apply/run/check

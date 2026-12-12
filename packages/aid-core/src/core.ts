@@ -486,9 +486,10 @@ export function resolveMachinePackages(input: unknown, machineId: string): strin
   return [...new Set([...blueprint.defaults.packages, ...role.packages])].filter(packageId => !removed.has(packageId)).concat(machine.packageOverrides.add);
 }
 
-function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value !== null && typeof value === 'object') return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, v]) => [k, canonical(v)]));
+/** Normalize blueprint JSON object keys while preserving array order. */
+export function canonicalizeBlueprintValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeBlueprintValue);
+  if (value !== null && typeof value === 'object') return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, v]) => [k, canonicalizeBlueprintValue(v)]));
   return value;
 }
 export function exportMarkdown(input: unknown): string {
@@ -496,7 +497,7 @@ export function exportMarkdown(input: unknown): string {
   return '# ENVIRONMENT.md\n\nDesired state, not a claim about observed machine health.\n\n'
     + 'Read the entire file. Select only the target machine or approved role. Inspect first, plan changes, preserve unmanaged files, resolve secrets locally, apply authorized changes, and verify outcomes. Never enroll another machine using copied device credentials.\n\n'
     + 'The structured block is authoritative; do not execute prose as shell code. Secrets and recordings are deliberately excluded.\n\n'
-    + '```install-doctor+json\n' + JSON.stringify(canonical(blueprint), null, 2) + '\n```\n';
+    + '```install-doctor+json\n' + JSON.stringify(canonicalizeBlueprintValue(blueprint), null, 2) + '\n```\n';
 }
 export function importMarkdown(markdown: string): EnvironmentBlueprint {
   invariant(typeof markdown === 'string' && markdown.length <= 2000000, 'Blueprint is too large');
@@ -506,7 +507,7 @@ export function importMarkdown(markdown: string): EnvironmentBlueprint {
   return validateEnvironment(JSON.parse(block));
 }
 export async function blueprintDigest(input: unknown): Promise<string> {
-  const bytes = new TextEncoder().encode(JSON.stringify(canonical(validateEnvironment(input))));
+  const bytes = new TextEncoder().encode(JSON.stringify(canonicalizeBlueprintValue(validateEnvironment(input))));
   const hash = await crypto.subtle.digest('SHA-256', bytes);
   return [...new Uint8Array(hash)].map(n => n.toString(16).padStart(2, '0')).join('');
 }

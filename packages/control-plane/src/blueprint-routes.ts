@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import {
-  blueprintDigest, exportMarkdown, importMarkdown, validateBlueprint, type EnvironmentBlueprint,
+  blueprintDigest, canonicalizeBlueprintValue, exportMarkdown, importMarkdown, validateBlueprint, type Blueprint, type EnvironmentBlueprint,
 } from '../../aid-core/src/core';
 
 const envErr = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -39,13 +39,13 @@ function diffMembers(
   to: ReadonlyArray<{ id: string }>,
   out: Array<{ section: string; detail: string }>,
 ): void {
-  const fa = new Map(from.map((x) => [x.id, JSON.stringify(x)]));
-  const ta = new Map(to.map((x) => [x.id, JSON.stringify(x)]));
+  const fa = new Map(from.map((x) => [x.id, JSON.stringify(canonicalizeBlueprintValue(x))]));
+  const ta = new Map(to.map((x) => [x.id, JSON.stringify(canonicalizeBlueprintValue(x))]));
   for (const id of ta.keys()) if (!fa.has(id)) out.push({ section: label, detail: '+' + id });
   for (const id of fa.keys()) if (!ta.has(id)) out.push({ section: label, detail: '-' + id });
   for (const id of ta.keys()) if (fa.has(id) && fa.get(id) !== ta.get(id)) out.push({ section: label, detail: '~' + id });
 }
-export function diffBlueprints(from: EnvironmentBlueprint, to: EnvironmentBlueprint): Array<{ section: string; detail: string }> {
+function diffBlueprints(from: EnvironmentBlueprint, to: EnvironmentBlueprint): Array<{ section: string; detail: string }> {
   const out: Array<{ section: string; detail: string }> = [];
   if (from.revision !== to.revision) out.push({ section: 'revision', detail: `${from.revision} → ${to.revision}` });
   const fp = new Set(from.defaults.packages);
@@ -75,3 +75,67 @@ blueprintRoutes.post('/api/environment/diff', async (c) => {
     return c.json({ error: envErr(e) }, 400);
   }
 });
+
+// Bucket a diff (observed → desired) into reconciliation actions + a blast-radius count.
+// '+' = desired has it, observed lacks it → install; '-' = observed has it, desired drops it →
+// remove; '~' and scalar 'X → Y' changes → reconfigure.
+function planSummary(changes: ReadonlyArray<{ section: string; detail: string }>) {
+  let install = 0,
+    remove = 0,
+    reconfigure = 0;
+  for (const ch of changes) {
+    const c0 = ch.detail[0];
+    if (c0 === '+') install++;
+    else if (c0 === '-') remove++;
+    else reconfigure++;
+  }
+  return { total: changes.length, install, remove, reconfigure, noop: changes.length === 0 };
+}
+
+// Shared apply-PREVIEW computation (observed → desired for a tenant) — one owner for the dry-run plan,
+// reused by the tenant-in-body endpoint and the device-scoped one. Returns a {status, body} envelope so
+// each caller forwards it with c.json(). Invalid observed → 400, no stored desired → 404.
+export async function computeApplyPreview(
+  db: D1Database,
+  tenant: string,
+  observedRaw: unknown,
+  expectedRevision?: string,
+): Promise<{ status: 200 | 400 | 404 | 409; body: Record<string, unknown> }> {
+  let observed: Blueprint;
+  try {
+    observed = validateBlueprint(observedRaw);
+  } catch (e) {
+    return { status: 400, body: { error: 'invalid_request', detail: e instanceof Error ? e.message : String(e) } };
+  }
+  const row = await db.prepare('SELECT markdown FROM blueprints WHERE tenant = ?').bind(tenant).first<{ markdown: string }>();
+  if (!row) return { status: 404, body: { error: 'no_desired_state', tenant, detail: 'no stored blueprint for this tenant — PUT /api/environment/current first' } };
+  const desired = importMarkdown(row.markdown);
+  // §3 invariant: execution must match the plan's expected revision. When the caller declares the
+  // revision it planned against, reject a STALE plan (desired has since moved) — P09, reject mistargeted
+  // jobs. Omitting expectedRevision preserves the prior unguarded preview behavior (back-compat).
+  if (expectedRevision !== undefined && expectedRevision !== '' && expectedRevision !== desired.revision)
+    return {
+      status: 409,
+      body: {
+        error: 'revision_mismatch',
+        tenant,
+        desiredRevision: desired.revision,
+        expectedRevision,
+        detail: 'the plan is stale — desired state has moved; re-pull (aid pull / aid up) and retry',
+      },
+    };
+  const changes = diffBlueprints(observed, desired);
+  return {
+    status: 200,
+    body: {
+      dryRun: true,
+      applied: false,
+      tenant,
+      desiredRevision: desired.revision,
+      desiredDigest: await blueprintDigest(desired),
+      observedDigest: await blueprintDigest(observed),
+      plan: planSummary(changes),
+      changes,
+    },
+  };
+}
