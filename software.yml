@@ -740,6 +740,15 @@ softwarePackages:
     brew: azure/functions/azure-functions-core-tools@4
     npm: azure-functions-core-tools@4
     choco: azure-functions-core-tools
+  backrest:
+    _name: Backrest
+    _short: A web interface for Restic backups.
+    _desc: Backrest manages Restic repositories, backup schedules, snapshots, and restores. Start it explicitly on loopback and configure the repository and credentials before running backups.
+    _github: https://github.com/garethgeorge/backrest
+    _home: https://garethgeorge.github.io/backrest/
+    _docs: https://garethgeorge.github.io/backrest/
+    _bin: backrest
+    brew: garethgeorge/backrest-tap/backrest
   backup:
     _name: Backup
     _short: Backup is an open-source backup system for Unix-like systems, including macOS. It allows you to easily perform backups and store them on various cloud storage services.
