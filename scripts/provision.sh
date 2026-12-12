@@ -3502,10 +3502,35 @@ const customUserPostHooksTask = userCustomHookManifest.length > 0 ? {
   consent: 'network', lockDomains: ['custom-post-hooks'], cleanup: 'none', compensation: 'none',
   failurePolicy: 'abort-run',
 } : null;
+const velornProfile = /^(Standard|Full)(-Desktop)?$/.test(rawPlan.softwareGroup)
+  ? rawPlan.softwareGroup.replace(/(-Desktop)?$/, '-Desktop') : null;
+const velornDesktopSession = process.platform === 'darwin'
+  || (process.platform === 'linux' && process.arch === 'x64' && Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY));
+const velornDesktopRole = /^(workstation|macos|ubuntu|debian|fedora|silverblue|arch|alpine)$/.test(rawPlan.role);
+const velornRestricted = [process.env.WORK_ENVIRONMENT, process.env.RESTRICTED_ENVIRONMENT]
+  .some(value => value && !/^(false|0|no)$/i.test(value));
+const velornEnvironment = {
+  ...operationEnvironment,
+  INSTALL_DOCTOR_VELORN_PROFILE: velornProfile ?? '',
+  INSTALL_DOCTOR_ENGINE_PATH: process.env.INSTALL_DOCTOR_ENGINE_PATH,
+  INSTALL_DOCTOR_ENGINE_SHA256: process.env.INSTALL_DOCTOR_ENGINE_SHA256,
+  INSTALL_DOCTOR_RUNTIME_NODE: process.execPath,
+};
+const velornTask = velornProfile && velornDesktopSession && velornDesktopRole && !velornRestricted
+  && !process.env.HEADLESS_INSTALL && !rawPlan.offline && rawPlan.consents.network ? {
+  schemaVersion: 1, id: 'desired.velorn-desktop',
+  inputDigest: digest({ profile: velornProfile, role, platform, arch, engine: velornEnvironment.INSTALL_DOCTOR_ENGINE_SHA256 }),
+  dependencies: [task.id], predicate: 'host-supported', requiredCapabilities: [],
+  operations: { check: 'velorn-desktop-check', apply: 'velorn-desktop-apply', verify: 'velorn-desktop-verify' },
+  timeoutMs: 1_200_000, retry: { class: 'never', maxAttempts: 1, backoffMs: 0 },
+  resources: { cpu: 1, memoryMiB: 256, network: true }, privilege: 'user', network: 'required',
+  consent: 'network', lockDomains: ['desktop-applications'], cleanup: 'none', compensation: 'none',
+  failurePolicy: 'abort-run',
+} : null;
 const rebootAssessmentTask = {
   schemaVersion: 1, id: 'system.reboot-assessment',
   inputDigest: digest({ platform, policy: 'explicit-operator-reboot-v1' }),
-  dependencies: [customUserPostHooksTask?.id ?? customPostHooksTask?.id ?? catalogPostValidationTask.id, ...caskLauncherTasks.map(task => task.id), ...flatpakLauncherTasks.map(task => task.id), ...artifactTasks.map(task => task.id)], predicate: 'host-supported', requiredCapabilities: [],
+  dependencies: [customUserPostHooksTask?.id ?? customPostHooksTask?.id ?? catalogPostValidationTask.id, ...caskLauncherTasks.map(task => task.id), ...flatpakLauncherTasks.map(task => task.id), ...artifactTasks.map(task => task.id), ...(velornTask ? [velornTask.id] : [])], predicate: 'host-supported', requiredCapabilities: [],
   operations: { check: 'reboot-assessment-check', apply: 'reboot-assessment-apply', verify: 'reboot-assessment-verify' },
   timeoutMs: 30_000, retry: { class: 'never', maxAttempts: 1, backoffMs: 0 },
   resources: { cpu: 1, memoryMiB: 64, network: false }, privilege: 'user', network: 'none',
@@ -3537,8 +3562,8 @@ const invocation = {
     offline: rawPlan.offline,
   },
     plan: {
-      tasks: [stageZeroInstallUserTask, stageZeroSudoTask, ...(warpDisconnectTask ? [warpDisconnectTask] : []), ...(nativeComposition ? [nativeComposition.task] : []), nativeDependenciesTask, sourceTask, homebrewTask, homebrewToolsTask, chezmoiInitTask, installxBinDirectoryTask, installxToolTask, desiredPackagesTask, ...(serviceComposition ? [serviceComposition.task] : []), ...caskDirectoryTasks, ...caskLauncherTasks, ...flatpakDirectoryTasks, ...flatpakLauncherTasks, ...directoryTasks, ...artifactTasks, ...(macosFullDiskAccessTask ? [macosFullDiskAccessTask] : []), ...(macosCertificateTask ? [macosCertificateTask] : []), ...(agentTasksTask ? [agentTasksTask] : []), task, bootstrapPolicyTask, ...(softwareGroupsTask ? [softwareGroupsTask] : []), catalogPostValidationTask, ...(customPostHooksTask ? [customPostHooksTask] : []), ...(customUserPostHooksTask ? [customUserPostHooksTask] : []), rebootAssessmentTask, sudoCleanupTask],
-      selectedTaskIds: [...(nativeComposition ? [nativeComposition.task.id] : []), ...(serviceComposition ? [serviceComposition.task.id] : []), ...caskLauncherTasks.map(task => task.id), ...flatpakLauncherTasks.map(task => task.id), ...artifactTasks.map(task => task.id), rebootAssessmentTask.id, sudoCleanupTask.id],
+      tasks: [stageZeroInstallUserTask, stageZeroSudoTask, ...(warpDisconnectTask ? [warpDisconnectTask] : []), ...(nativeComposition ? [nativeComposition.task] : []), nativeDependenciesTask, sourceTask, homebrewTask, homebrewToolsTask, chezmoiInitTask, installxBinDirectoryTask, installxToolTask, desiredPackagesTask, ...(serviceComposition ? [serviceComposition.task] : []), ...caskDirectoryTasks, ...caskLauncherTasks, ...flatpakDirectoryTasks, ...flatpakLauncherTasks, ...directoryTasks, ...artifactTasks, ...(macosFullDiskAccessTask ? [macosFullDiskAccessTask] : []), ...(macosCertificateTask ? [macosCertificateTask] : []), ...(agentTasksTask ? [agentTasksTask] : []), task, bootstrapPolicyTask, ...(softwareGroupsTask ? [softwareGroupsTask] : []), catalogPostValidationTask, ...(customPostHooksTask ? [customPostHooksTask] : []), ...(customUserPostHooksTask ? [customUserPostHooksTask] : []), ...(velornTask ? [velornTask] : []), rebootAssessmentTask, sudoCleanupTask],
+      selectedTaskIds: [...(nativeComposition ? [nativeComposition.task.id] : []), ...(serviceComposition ? [serviceComposition.task.id] : []), ...caskLauncherTasks.map(task => task.id), ...flatpakLauncherTasks.map(task => task.id), ...artifactTasks.map(task => task.id), ...(velornTask ? [velornTask.id] : []), rebootAssessmentTask.id, sudoCleanupTask.id],
       executionPolicy: {
         maxConcurrency: rawPlan.concurrency,
         resourceLimits: { cpu: 64, memoryMiB: 8192, networkConcurrency: rawPlan.concurrency },
@@ -3631,6 +3656,9 @@ const invocation = {
       'custom-user-post-hooks-apply': { argv: ['/bin/bash', provisioner, '--engine-operation', 'custom-user-post-hooks-apply'], env: { ...operationEnvironment, ...hookEnvironment(userCustomHookManifest) } },
       'custom-user-post-hooks-verify': { argv: ['/bin/bash', provisioner, '--engine-operation', 'custom-user-post-hooks-verify'], env: { ...operationEnvironment, ...hookEnvironment(userCustomHookManifest) } },
     } : {}),
+    ...(velornTask ? Object.fromEntries(['check', 'apply', 'verify'].map(action => [
+      `velorn-desktop-${action}`, { argv: ['/bin/bash', provisioner, '--engine-operation', `velorn-desktop-${action}`], env: velornEnvironment },
+    ])) : {}),
     'reboot-assessment-check': { argv: ['/bin/bash', provisioner, '--engine-operation', 'reboot-assessment-check'], env: operationEnvironment },
     'reboot-assessment-apply': { argv: ['/bin/bash', provisioner, '--engine-operation', 'reboot-assessment-apply'], env: operationEnvironment },
     'reboot-assessment-verify': { argv: ['/bin/bash', provisioner, '--engine-operation', 'reboot-assessment-verify'], env: operationEnvironment },
@@ -4086,6 +4114,38 @@ EOF
   [ "$NEEDS_APPLY" -eq 0 ] || return 10
 }
 
+# Execute the approved user-scoped desktop operation with the signed engine.
+idRunVelornDesktopOperation() (
+  local ACTION="$1" ENGINE="${INSTALL_DOCTOR_ENGINE_PATH:-}" RUNTIME="${INSTALL_DOCTOR_RUNTIME_NODE:-}"
+  local INVOCATION RESULT ACTUAL_SHA VERIFY_ONLY=true
+  [ "$(id -u)" -ne 0 ] && [ -f "$ENGINE" ] && [ ! -L "$ENGINE" ] && [ -x "$RUNTIME" ] || return 2
+  ACTUAL_SHA="$(idSha256File "$ENGINE")" || return 2
+  [ "$ACTUAL_SHA" = "${INSTALL_DOCTOR_ENGINE_SHA256:-}" ] || return 2
+  case "$ACTION" in check|verify) ;; apply) VERIFY_ONLY=false ;; *) return 2 ;; esac
+  umask 077
+  INVOCATION="$(mktemp "${TMPDIR:-/tmp}/install-doctor-velorn.XXXXXX")" || return 2
+  trap 'rm -- "$INVOCATION"' EXIT
+  "$RUNTIME" -e '
+    const env = process.env;
+    const enabled = value => Boolean(value && !/^(false|0|no)$/i.test(value));
+    process.stdout.write(JSON.stringify({
+      schemaVersion: 1, command: "velorn-desktop-install",
+      profile: env.INSTALL_DOCTOR_VELORN_PROFILE, role: env.INSTALL_DOCTOR_ROLE,
+      headless: enabled(env.HEADLESS_INSTALL), restricted: enabled(env.WORK_ENVIRONMENT) || enabled(env.RESTRICTED_ENVIRONMENT),
+      offline: enabled(env.INSTALL_DOCTOR_OFFLINE), verifyOnly: process.argv[1] === "true",
+    }));
+  ' "$VERIFY_ONLY" > "$INVOCATION" || return 2
+  RESULT="$("$RUNTIME" "$ENGINE" --input "$INVOCATION")" || return 2
+  "$RUNTIME" -e '
+    const result = JSON.parse(process.argv[1]);
+    const action = process.argv[2];
+    if (result.schemaVersion !== 1) process.exit(2);
+    if (result.status === "needed" && action === "check") process.exit(10);
+    if (result.status === "current" || result.status === "skipped" || (result.status === "installed" && action === "apply")) process.exit(0);
+    process.exit(2);
+  ' "$RESULT" "$ACTION"
+)
+
 idRunEngineOperation() {
   local OPERATION_STATUS
   case "${1:-}" in
@@ -4194,6 +4254,9 @@ idRunEngineOperation() {
       OPERATION_STATUS=$?
       [ "$OPERATION_STATUS" -eq 0 ] && return 0
       return 2
+      ;;
+    velorn-desktop-check|velorn-desktop-apply|velorn-desktop-verify)
+      idRunVelornDesktopOperation "${1#velorn-desktop-}"
       ;;
     chezmoi-check)
       idChezmoi verify --no-pager >/dev/null 2>&1 && return 0

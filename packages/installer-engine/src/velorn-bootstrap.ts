@@ -1,8 +1,8 @@
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { installVelornLinuxApplication } from './velorn-linux.js';
-import { installVelornMacApplication } from './velorn-macos.js';
+import { installVelornLinuxApplication, verifyVelornLinuxApplication } from './velorn-linux.js';
+import { installVelornMacApplication, verifyVelornMacApplication } from './velorn-macos.js';
 import { selectVelornDesktopRelease } from './velorn-release.js';
 
 const desktopRoles = new Set(['workstation', 'macos', 'ubuntu', 'debian', 'fedora', 'silverblue', 'arch', 'alpine']);
@@ -26,6 +26,7 @@ export async function installDefaultVelornDesktop(input: {
   headless: boolean;
   restricted: boolean;
   offline?: boolean;
+  verifyOnly?: boolean;
 }) {
   if (!desktopRoles.has(input.role)) return { status: 'skipped', reason: 'role' } as const;
   const selection = selectVelornDesktopRelease({
@@ -42,6 +43,12 @@ export async function installDefaultVelornDesktop(input: {
     throw new Error('Velorn requires a real home directory owned by the enrolled user');
   }
   const resolvedHome = await realpath(home);
+  if (input.verifyOnly) {
+    if (selection.descriptor.packageType === 'dmg') {
+      return verifyVelornMacApplication({ ...input, applicationsRoot: join(resolvedHome, 'Applications') });
+    }
+    return verifyVelornLinuxApplication({ ...input, dataRoot: join(resolvedHome, '.local', 'share') });
+  }
   const cache = await ownedDirectory(join(resolvedHome, process.platform === 'darwin' ? 'Library' : '.cache'), 0o700);
   const platformCache = process.platform === 'darwin' ? await ownedDirectory(join(cache, 'Caches'), 0o700) : cache;
   const cacheRoot = await ownedDirectory(join(platformCache, 'install-doctor-velorn'), 0o700);

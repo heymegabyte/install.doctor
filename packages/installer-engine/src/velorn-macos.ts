@@ -18,7 +18,9 @@ type MacInstallInput = {
   offline?: boolean;
 };
 
-function selectMacRelease(input: MacInstallInput) {
+type MacEligibility = Pick<MacInstallInput, 'profile' | 'headless' | 'restricted'>;
+
+function selectMacRelease(input: MacEligibility) {
   const selection = selectVelornDesktopRelease({
     os: process.platform,
     arch: process.arch,
@@ -179,4 +181,23 @@ export async function installVelornMacApplication(input: MacInstallInput & { app
     }
   }
   return { status: 'installed', launcher, version } as const;
+}
+
+export async function verifyVelornMacApplication(input: MacEligibility & { applicationsRoot: string }) {
+  const selection = selectMacRelease(input);
+  if (selection.status === 'skipped') return selection;
+  const { source, platform, version } = selection.descriptor;
+  try {
+    const root = await verifyOwnedDirectory(input.applicationsRoot);
+    const launcher = join(root, 'Velorn.app');
+    const target = await readManagedLauncher(launcher);
+    if (target !== `.install-doctor-velorn/${source.sha256}/Velorn.app`) return { status: 'needed' } as const;
+    const managed = await verifyOwnedDirectory(join(root, '.install-doctor-velorn'), 0o077);
+    const generation = await verifyOwnedDirectory(join(managed, source.sha256), 0o077);
+    await verifyApp(join(generation, 'Velorn.app'), version, platform.arch);
+    return { status: 'current', launcher, version } as const;
+  } catch (error) {
+    if (errno(error, 'ENOENT')) return { status: 'needed' } as const;
+    throw error;
+  }
 }

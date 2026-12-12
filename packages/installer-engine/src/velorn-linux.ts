@@ -8,10 +8,10 @@ function missing(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 }
 
-async function privateDirectory(path: string, mode = 0o700, forbidden = 0o022): Promise<string> {
+async function privateDirectory(path: string, mode = 0o700, forbidden = 0o022, create = true): Promise<string> {
   if (!isAbsolute(path)) throw new Error('Velorn directory must be absolute');
   try {
-    await mkdir(path, { mode });
+    if (create) await mkdir(path, { mode });
   } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
   }
@@ -149,4 +149,32 @@ export async function installVelornLinuxApplication(input: {
     await rm(stage, { recursive: true, force: true });
   }
   return { status: 'installed', launcher, version } as const;
+}
+
+export async function verifyVelornLinuxApplication(input: {
+  profile: string;
+  headless: boolean;
+  restricted: boolean;
+  dataRoot: string;
+}) {
+  const selection = selectVelornDesktopRelease({
+    os: process.platform, arch: process.arch, profile: input.profile, headless: input.headless, restricted: input.restricted,
+  });
+  if (selection.status === 'skipped') return selection;
+  if (selection.descriptor.packageType !== 'appimage') return { status: 'skipped', reason: 'unsupported-platform' } as const;
+  const { source, version } = selection.descriptor;
+  try {
+    const root = await privateDirectory(input.dataRoot, 0o700, 0o022, false);
+    const apps = await privateDirectory(join(root, 'applications'), 0o755, 0o022, false);
+    const managed = await privateDirectory(join(root, 'install-doctor-velorn'), 0o700, 0o077, false);
+    const launcher = join(apps, 'com.comfystudio.app.desktop');
+    const image = join(managed, `${source.sha256}.AppImage`);
+    if (await readLauncher(launcher, managed) !== renderVelornDesktopEntry(image)) return { status: 'needed' } as const;
+    await verifyImage(image, source.sizeBytes, source.sha256);
+    if (((await lstat(image)).mode & 0o777) !== 0o700) throw new Error('Installed Velorn AppImage is not private and executable');
+    return { status: 'current', launcher, version } as const;
+  } catch (error) {
+    if (missing(error)) return { status: 'needed' } as const;
+    throw error;
+  }
 }

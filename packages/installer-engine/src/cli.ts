@@ -420,6 +420,7 @@ const VelornDesktopInvocationSchema = z.strictObject({
   headless: z.boolean(),
   restricted: z.boolean(),
   offline: z.boolean().optional(),
+  verifyOnly: z.boolean().optional(),
 });
 const InvocationSchema = z.discriminatedUnion('command', [
   ReadOnlyInvocationSchema, RunInvocationSchema, ResumeInvocationSchema, StatusInvocationSchema, EvidenceInvocationSchema, TaskEvidenceInvocationSchema, RunsListInvocationSchema,
@@ -1514,8 +1515,10 @@ async function main(): Promise<void> {
     phase = 'preflight';
     if (invocation.command === 'velorn-desktop-install') {
       phase = 'execute';
-      mutation = 'possible';
-      const result = await installDefaultVelornDesktop({ ...invocation, offline: invocation.offline ?? false });
+      mutation = invocation.verifyOnly ? 'none' : 'possible';
+      const result = await installDefaultVelornDesktop({
+        ...invocation, offline: invocation.offline ?? false, verifyOnly: invocation.verifyOnly ?? false,
+      });
       process.stdout.write(`${JSON.stringify({ schemaVersion: 1, ...result })}\n`);
       return;
     }
