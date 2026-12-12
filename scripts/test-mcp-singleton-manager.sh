@@ -34,7 +34,12 @@ unit="$fixture/home/.config/systemd/user/mcp-singletons.service"
 config="$fixture/home/.config/mcp-singletons/config.json"
 test -f "$unit"
 test -f "$config"
-test "$(stat -f '%Lp' "$unit" 2>/dev/null || stat -c '%a' "$unit")" = 600
+if [ "$(uname -s)" = Darwin ]; then
+  mode=$(stat -f '%Lp' "$unit")
+else
+  mode=$(stat -c '%a' -- "$unit")
+fi
+test "$mode" = 600
 grep -q '^ProtectSystem=strict$' "$unit"
 grep -q '^StartLimitIntervalSec=60$' "$unit"
 grep -q '^StartLimitBurst=5$' "$unit"
