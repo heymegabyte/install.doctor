@@ -41,3 +41,30 @@ command never reads application keys or writes to Infisical.
 This tests the selected access paths. Provider-side identity issuance,
 Google credential use, and rotation or revocation still require their
 own evidence.
+
+## Stage the Worker bindings
+
+Run `node scripts/stage-worker-oauth-secrets.mjs reviewed-plan.json`
+to verify the Cloudflare scope without writing. The reviewed plan
+contains accountId, worker, origin, approvalId, activeVersion,
+authDatabaseId and the Google and GitHub callback URLs. Use a scoped
+CLOUDFLARE_API_TOKEN from the approved broker. The plan carries
+identifiers only and refers to a separately confirmed approval.
+
+Once approved, invoke the same command with `--stage` and stream a
+JSON object from the broker on standard input containing exactly
+BETTER_AUTH_SECRET, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
+GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET. The command checks the
+active release, the latest uploaded version, the D1 binding and the
+disabled authentication flag before staging. It uploads the bindings
+as a new version. Deployment and activation are separate operations.
+
+Cloudflare patches the latest version. Use the existing release
+owner and avoid concurrent uploads. The verifier requires the
+immediate successor version, the approval-derived tag, all expected
+binding names and unchanged active traffic. If the result is
+ambiguous, repeat the read-only plan to reconcile the tag before
+resubmitting. An unrelated latest version or unexpected version
+number requires independent review before deployment.
+
+[Cloudflare Worker version patch API](https://developers.cloudflare.com/api/workers/versions/latest/methods/edit/)
