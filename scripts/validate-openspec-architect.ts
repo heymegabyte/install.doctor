@@ -15,12 +15,14 @@ const ALLOWED_ARCHITECTS = new Set(["claude", "codex", "antigravity"]);
 // plain form and the older blockquoted form while keeping the identity and role values exact.
 const ARCHITECT_PATTERN = /^(?:> )?\*\*Architect:\*\*\s+([a-z0-9_-]+)\s*$/m;
 const ROLE_PATTERN = /^(?:> )?\*\*Architect Role:\*\*\s+assigned\s*$/m;
-const trackedArtifacts = new Set(
-  spawnSync("git", ["ls-files", "openspec/changes/*/proposal.md", "openspec/changes/*/design.md"], {
-    cwd: ROOT,
-    encoding: "utf8",
-  }).stdout.split("\n").filter(Boolean),
-);
+const inventory = spawnSync("git", [
+  "ls-files", "-z", "openspec/changes/*/proposal.md", "openspec/changes/*/design.md",
+], { cwd: ROOT, encoding: "utf8" });
+if (inventory.error || inventory.status !== 0) {
+  process.stderr.write("OpenSpec architect validation could not read the Git inventory.\n");
+  process.exit(1);
+}
+const trackedArtifacts = new Set(inventory.stdout.split("\0").filter(Boolean));
 
 function validateOpenSpecArchitects(): number {
   if (!existsSync(CHANGES_DIR)) {
