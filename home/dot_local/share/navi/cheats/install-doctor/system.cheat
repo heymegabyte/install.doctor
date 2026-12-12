@@ -1,0 +1,10 @@
+% system, disk
+
+# Show filesystem space in portable columns
+df -P
+
+# Show filesystem space in 1024-byte units
+df -k
+
+# Show the running kernel name
+uname
