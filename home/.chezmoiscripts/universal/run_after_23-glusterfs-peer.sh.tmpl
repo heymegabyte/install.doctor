@@ -69,14 +69,14 @@ candidates="$(awk '$3 == "IN" && $4 == "SRV" && $5 ~ /^[0-9]+$/ && $7 == 24007 {
 }' <<<"$answer" | LC_ALL=C sort -k1,1n -k2,2 | awk '!seen[$2]++ { print $2 }')"
 [[ -n "$candidates" ]] || exit 0
 
-localShort="$(hostname -s 2>/dev/null || true)"
-localFqdn="$(hostname -f 2>/dev/null || true)"
+localShort="$(hostname -s 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)"
+localFqdn="$(hostname -f 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)"
 read -r -a localAddresses <<<"$(hostname -I 2>/dev/null || true)"
 
 failed=0
 while IFS= read -r peer; do
   validHostname "$peer" || continue
-  if [[ "$peer" == "${localShort,,}" || "$peer" == "${localFqdn,,}" ]]; then
+  if [[ "$peer" == "$localShort" || "$peer" == "$localFqdn" ]]; then
     continue
   fi
   if ! peerAddresses="$(getent ahosts "$peer" | awk '{ print $1 }')"; then
@@ -84,7 +84,7 @@ while IFS= read -r peer; do
     failed=1
     continue
   fi
-  for address in "${localAddresses[@]}"; do
+  for address in "${localAddresses[@]+"${localAddresses[@]}"}"; do
     if grep -Fxq -- "$address" <<<"$peerAddresses"; then
       continue 2
     fi

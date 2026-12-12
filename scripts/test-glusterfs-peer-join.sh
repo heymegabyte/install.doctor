@@ -20,7 +20,7 @@ cat >"$fixture/hostname" <<'STUB'
 case "$1" in
   -I) echo '192.0.2.1' ;;
   -s) echo 'local' ;;
-  -f) echo 'local.storage.example' ;;
+  -f) echo 'LOCAL.Storage.Example' ;;
 esac
 STUB
 cat >"$fixture/getent" <<'STUB'
