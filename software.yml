@@ -191,6 +191,17 @@ softwarePackages:
     _bin: aicommits
     brew: aicommits
     npm: aicommits
+  aide:
+    _name: AIDE
+    _short: File integrity monitoring against an operator-reviewed baseline.
+    _desc: AIDE detects changes to files and their metadata. After installation, establish and protect a baseline on a trusted host before enabling routine integrity checks.
+    _github: https://github.com/aide/aide
+    _home: https://aide.github.io/
+    _docs: https://aide.github.io/doc/
+    _bin: aide
+    apt:
+    - aide
+    - aide-common
   aider:
     _name: Aider AI Chat
     _short: aider is a tool for generating documentation from your Python code.
