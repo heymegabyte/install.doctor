@@ -2,6 +2,22 @@
 {{- if eq .host.qubes true -}}
 {{-   $baseDomain := (join (join .host.hostname "-qube.") .host.domain) -}}
 {{- end -}}
+{{- $sendgrid_api_key := env "SENDGRID_API_KEY" -}}
+{{- if (stat (joinPath .chezmoi.sourceDir ".chezmoitemplates" (printf "%s%s" "secrets-" .chezmoi.hostname) "SENDGRID_API_KEY")) -}}
+{{- $sendgrid_api_key = includeTemplate (printf "%s%s" (printf "%s%s" "secrets-" .chezmoi.hostname) "/SENDGRID_API_KEY") | decrypt | trim -}}
+{{- end -}}
+{{- $jumpcloud_org_id := env "JUMPCLOUD_ORG_ID" -}}
+{{- if (stat (joinPath .chezmoi.sourceDir ".chezmoitemplates" (printf "%s%s" "secrets-" .chezmoi.hostname) "JUMPCLOUD_ORG_ID")) -}}
+{{- $jumpcloud_org_id = includeTemplate (printf "%s%s" (printf "%s%s" "secrets-" .chezmoi.hostname) "/JUMPCLOUD_ORG_ID") | decrypt | trim -}}
+{{- end -}}
+{{- $jumpcloud_binddn_user := env "JUMPCLOUD_BINDDN_USER" -}}
+{{- if (stat (joinPath .chezmoi.sourceDir ".chezmoitemplates" (printf "%s%s" "secrets-" .chezmoi.hostname) "JUMPCLOUD_BINDDN_USER")) -}}
+{{- $jumpcloud_binddn_user = includeTemplate (printf "%s%s" (printf "%s%s" "secrets-" .chezmoi.hostname) "/JUMPCLOUD_BINDDN_USER") | decrypt | trim -}}
+{{- end -}}
+{{- $jumpcloud_binddn_password := env "JUMPCLOUD_BINDDN_PASSWORD" -}}
+{{- if (stat (joinPath .chezmoi.sourceDir ".chezmoitemplates" (printf "%s%s" "secrets-" .chezmoi.hostname) "JUMPCLOUD_BINDDN_PASSWORD")) -}}
+{{- $jumpcloud_binddn_password = includeTemplate (printf "%s%s" (printf "%s%s" "secrets-" .chezmoi.hostname) "/JUMPCLOUD_BINDDN_PASSWORD") | decrypt | trim -}}
+{{- end -}}
 {
   "common": {
     "idle_timeout": 15,
@@ -388,7 +404,7 @@
     "commands": []
   },
   "kms": {
-    (printf "%s%s" "secrets-" .chezmoi.hostname): {
+    "secrets": {
       "url": "",
       "master_key": "",
       "master_key_path": ""
@@ -408,7 +424,7 @@
     "port": {{ .host.smtp.port }},
     "from": "{{ .host.smtp.from }}",
     "user": "{{ .host.smtp.user }}",
-    "password": "{{ if (stat (joinPath .chezmoi.sourceDir ".chezmoitemplates" (printf "%s%s" "secrets-" .chezmoi.hostname) "SENDGRID_API_KEY")) }}{{ includeTemplate (printf "%s%s" (printf "%s%s" "secrets-" .chezmoi.hostname) "/SENDGRID_API_KEY") | decrypt | trim }}{{ else }}{{ env "SENDGRID_API_KEY" }}{{ end }}",
+    "password": {{ printf "%s" $sendgrid_api_key | toJson }},
     "auth_type": 0,
     "encryption": 1,
     "domain": "",
@@ -424,9 +440,9 @@
       "args": [
         "serve",
         "--ldap-url=ldap://ldap.jumpcloud.com:389",
-        "--ldap-base-dn=ou=Users,o={{ if (stat (joinPath .chezmoi.sourceDir ".chezmoitemplates" (printf "%s%s" "secrets-" .chezmoi.hostname) "JUMPCLOUD_ORG_ID")) }}{{ includeTemplate (printf "%s%s" (printf "%s%s" "secrets-" .chezmoi.hostname) "/JUMPCLOUD_ORG_ID") | decrypt | trim }}{{ else }}{{ env "JUMPCLOUD_ORG_ID" }}{{ end }},dc=jumpcloud,dc=com",
-        "--ldap-bind-dn=uid={{ if (stat (joinPath .chezmoi.sourceDir ".chezmoitemplates" (printf "%s%s" "secrets-" .chezmoi.hostname) "JUMPCLOUD_BINDDN_USER")) }}{{ includeTemplate (printf "%s%s" (printf "%s%s" "secrets-" .chezmoi.hostname) "/JUMPCLOUD_BINDDN_USER") | decrypt | trim }}{{ else }}{{ env "JUMPCLOUD_BINDDN_USER" }}{{ end }},ou=Users,o={{ if (stat (joinPath .chezmoi.sourceDir ".chezmoitemplates" (printf "%s%s" "secrets-" .chezmoi.hostname) "JUMPCLOUD_ORG_ID")) }}{{ includeTemplate (printf "%s%s" (printf "%s%s" "secrets-" .chezmoi.hostname) "/JUMPCLOUD_ORG_ID") | decrypt | trim }}{{ else }}{{ env "JUMPCLOUD_ORG_ID" }}{{ end }},dc=jumpcloud,dc=com",
-        "--ldap-password={{ if (stat (joinPath .chezmoi.sourceDir ".chezmoitemplates" (printf "%s%s" "secrets-" .chezmoi.hostname) "JUMPCLOUD_BINDDN_PASSWORD")) }}{{ includeTemplate (printf "%s%s" (printf "%s%s" "secrets-" .chezmoi.hostname) "/JUMPCLOUD_BINDDN_PASSWORD") | decrypt | trim }}{{ else }}{{ env "JUMPCLOUD_BINDDN_PASSWORD" }}{{ end }}",
+        {{ printf "--ldap-base-dn=ou=Users,o=%s,dc=jumpcloud,dc=com" $jumpcloud_org_id | toJson }},
+        {{ printf "--ldap-bind-dn=uid=%s,ou=Users,o=%s,dc=jumpcloud,dc=com" $jumpcloud_binddn_user $jumpcloud_org_id | toJson }},
+        {{ printf "--ldap-password=%s" $jumpcloud_binddn_password | toJson }},
         "--ldap-search-query=(objectClass=inetOrgPerson)"
       ],
       "auto_mtls": true
