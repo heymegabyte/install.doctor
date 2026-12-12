@@ -7,6 +7,29 @@ import { z } from 'zod';
 import { ImmutableArtifactDescriptorSchema } from './contracts.js';
 import type { ImmutableArtifactDescriptor } from './contracts.js';
 
+const DesktopPackageSourceSchema = ImmutableArtifactDescriptorSchema.shape.source.extend({
+  sizeBytes: z.number().int().positive().max(536_870_912),
+});
+
+export const ImmutableDesktopPackageDescriptorSchema = ImmutableArtifactDescriptorSchema
+  .pick({ schemaVersion: true, id: true, version: true })
+  .extend({
+    packageType: z.enum(['appimage', 'dmg']),
+    platform: z.strictObject({ os: z.enum(['linux', 'darwin']), arch: z.enum(['x64', 'arm64']) }),
+    source: DesktopPackageSourceSchema,
+  })
+  .superRefine((descriptor, context) => {
+    const appImage = descriptor.packageType === 'appimage';
+    const expectedPlatform = appImage ? 'linux' : 'darwin';
+    const extension = appImage ? '.appimage' : '.dmg';
+    if (descriptor.platform.os !== expectedPlatform) {
+      context.addIssue({ code: 'custom', path: ['platform', 'os'], message: 'desktop package format does not match the platform' });
+    }
+    if (!descriptor.source.url.toLowerCase().endsWith(extension)) {
+      context.addIssue({ code: 'custom', path: ['source', 'url'], message: 'desktop package URL does not match the package format' });
+    }
+  });
+
 export class ImmutableArtifactError extends Error {
   constructor(message: string) { super(message); this.name = 'ImmutableArtifactError'; }
 }
@@ -178,15 +201,32 @@ async function download(input: {
   } finally { clearTimeout(timer); }
 }
 
-export async function fetchImmutableArtifact(input: {
+type ArtifactFetchInput = {
   descriptor: unknown;
   cacheRoot: string;
   offline?: boolean;
   fetcher?: Fetcher;
   timeoutMs?: number;
   maximumRedirects?: number;
-}): Promise<{ candidatePath: string; sha256: string; sizeBytes: number; cacheHit: boolean }> {
+};
+type VerifiedArtifact = { candidatePath: string; sha256: string; sizeBytes: number; cacheHit: boolean };
+
+export async function fetchImmutableArtifact(input: ArtifactFetchInput): Promise<VerifiedArtifact> {
   const descriptor = ImmutableArtifactDescriptorSchema.parse(input.descriptor);
+  return fetchVerifiedSource(input, descriptor, 30_000, 120_000);
+}
+
+export async function fetchImmutableDesktopPackage(input: ArtifactFetchInput): Promise<VerifiedArtifact> {
+  const descriptor = ImmutableDesktopPackageDescriptorSchema.parse(input.descriptor);
+  return fetchVerifiedSource(input, descriptor, 600_000, 900_000);
+}
+
+async function fetchVerifiedSource(
+  input: ArtifactFetchInput,
+  descriptor: Pick<ImmutableArtifactDescriptor, 'id' | 'source'>,
+  defaultTimeoutMs: number,
+  maxTimeoutMs: number,
+): Promise<VerifiedArtifact> {
   const cacheRoot = await assertPrivateCacheRoot(input.cacheRoot);
   const candidatePath = join(cacheRoot, descriptor.source.sha256);
   await recoverInterruptedPublication(cacheRoot, candidatePath, descriptor.source);
@@ -197,7 +237,7 @@ export async function fetchImmutableArtifact(input: {
   if (input.offline) {
     throw new ImmutableArtifactError(`offline bundle is missing immutable artifact ${descriptor.id}`);
   }
-  const timeoutMs = z.number().int().min(1_000).max(120_000).parse(input.timeoutMs ?? 30_000);
+  const timeoutMs = z.number().int().min(1_000).max(maxTimeoutMs).parse(input.timeoutMs ?? defaultTimeoutMs);
   const maximumRedirects = z.number().int().min(0).max(5).parse(input.maximumRedirects ?? 3);
   const stage = join(cacheRoot, `.${descriptor.source.sha256}.${randomUUID()}.tmp`);
   let handle;

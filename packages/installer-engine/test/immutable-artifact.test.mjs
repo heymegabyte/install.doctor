@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import test from 'node:test';
 import {
   ImmutableArtifactDescriptorSchema,
+  ImmutableDesktopPackageDescriptorSchema,
+  fetchImmutableDesktopPackage,
   ImmutableArtifactError,
   fetchImmutableArtifact,
 } from '../dist/index.js';
@@ -195,4 +197,52 @@ test('an interrupted chunked download removes its private stage and can be retri
   });
   assert.deepEqual(await readFile(artifact.candidatePath), bytes);
   assert.deepEqual(await readdir(cacheRoot), [sha256]);
+});
+
+test('desktop packages have their own source bound and cannot become executable install descriptors', () => {
+  const desktop = {
+    schemaVersion: 1,
+    id: 'velorn',
+    version: '0.4.6',
+    packageType: 'appimage',
+    platform: { os: 'linux', arch: 'x64' },
+    source: {
+      url: 'https://github.com/VelornLabs/velorn/releases/download/v0.4.6/Velorn-0.4.6-linux-x86_64.AppImage',
+      sizeBytes: 419_967_064,
+      sha256: 'c8ec998c3e88b2c55023006e3481afacdfe0423a22bb7cdea0a1ec513d8c2501',
+    },
+  };
+  assert.deepEqual(ImmutableDesktopPackageDescriptorSchema.parse(desktop), desktop);
+  assert.throws(() => ImmutableArtifactDescriptorSchema.parse({
+    ...desktop, destination: descriptor.destination,
+  }));
+  assert.throws(() => ImmutableDesktopPackageDescriptorSchema.parse({
+    ...desktop, destination: descriptor.destination,
+  }));
+  assert.throws(() => ImmutableDesktopPackageDescriptorSchema.parse({
+    ...desktop, platform: { os: 'darwin', arch: 'x64' },
+  }), /format does not match/);
+  assert.throws(() => ImmutableDesktopPackageDescriptorSchema.parse({
+    ...desktop, source: { ...desktop.source, url: desktop.source.url.replace('.AppImage', '.dmg') },
+  }), /URL does not match/);
+  assert.throws(() => ImmutableDesktopPackageDescriptorSchema.parse({
+    ...desktop, source: { ...desktop.source, sizeBytes: 536_870_913 },
+  }));
+});
+
+test('desktop package preparation publishes only digest-verified cache bytes', async t => {
+  const { cacheRoot } = await fixture(t);
+  const desktop = {
+    schemaVersion: 1, id: 'fixture', version: '1', packageType: 'dmg',
+    platform: { os: 'darwin', arch: 'arm64' },
+    source: {
+      url: 'https://github.com/owner/repo/releases/download/v1/fixture.dmg',
+      sha256, sizeBytes: bytes.length,
+    },
+  };
+  const result = await fetchImmutableDesktopPackage({
+    descriptor: desktop, cacheRoot, fetcher: async () => new Response(bytes),
+  });
+  assert.deepEqual(await readFile(result.candidatePath), bytes);
+  assert.equal((await lstat(result.candidatePath)).mode & 0o777, 0o600);
 });
