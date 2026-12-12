@@ -58,22 +58,15 @@ helm_charts:
     command: helm install --namespace <NAMESPACE> gitlab-runner -f <CONFIG_VALUES_FILE> gitlab/gitlab-runner
     repository: https://charts.gitlab.io
     repository_name: gitlab
-  # @helm [Graylog](https://www.graylog.org/) | [GitHub](https://github.com/Graylog2/graylog2-server) | [Helm](https://github.com/KongZ/charts/tree/main/charts/graylog) - Graylog is a leading centralized log management solution for capturing, storing, and enabling real-time analysis of terabytes of machine data.
+  # @helm [Graylog](https://graylog.org/) | [Helm](https://github.com/Graylog2/graylog-helm) - Prepare the MongoDB operator, persistent storage, and secret references before installation.
   graylog:
-    command: |
-      helm repo add bitnami https://charts.bitnami.com/bitnami
-      helm repo add elastic https://helm.elastic.co
-      helm install --namespace graylog graylog kongz/graylog
-    repository: https://charts.kong-z.com
-    repository_name: kongz
+    command: helm install graylog graylog/graylog --version 2.1.1 --namespace graylog --create-namespace --values graylog-values.yaml --set graylog.enterprise=false
+    repository: https://graylog2.github.io/graylog-helm
+    repository_name: graylog
   # @helm [Knative](https://knative.dev/docs/) | [GitHub](https://github.com/knative/serving) | [Operator](https://knative.dev/docs/install/operator/knative-with-operators/) -  Knative is an open-source Enterprise-level solution to build serverless and event-driven applications. It manages serverless containers in Kubernetes environments.
   knative:
     operator: https://github.com/knative/operator/releases/download/knative-v1.4.0/operator.yaml
-  # @helm [Kubeapps](https://kubeapps.com/) | [GitHub](https://github.com/vmware-tanzu/kubeapps) | [Helm](https://github.com/vmware-tanzu/kubeapps) - Kubeapps is a web-based UI for deploying and managing applications in Kubernetes clusters.
-  kubeapps:
-    command: helm install kubeapps --namespace kubeapps bitnami/kubeapps
-    repository: https://charts.bitnami.com/bitnami
-    repository_name: bitnami
+  # Kubeapps was archived upstream. The former Bitnami recipe is retired.
   # @helm [Kubernetes Dashboard](https://kubernetes.io/docs/tasks/access-application-cluster/web-ui-dashboard/) | [GitHub](https://github.com/kubernetes/dashboard) | [Helm](https://artifacthub.io/packages/helm/k8s-dashboard/kubernetes-dashboard) - Kubernetes Dashboard is a general purpose, web-based UI for Kubernetes clusters. It allows users to manage applications running in the cluster and troubleshoot them, as well as manage the cluster itself.
   kubernetes-dashboard:
     command: helm install kubernetes-dashboard kubernetes-dashboard/kubernetes-dashboard
@@ -132,11 +125,9 @@ helm_charts:
       git clone https://github.com/spacecloud-io/space-cloud.git
       cd install-manifests/helm
       helm install space-cloud .
-  # @helm [Thanos](https://thanos.io/) | [GitHub](https://github.com/thanos-io/thanos) | [Helm](https://artifacthub.io/packages/helm/bitnami/thanos) - Thanos is an open source, highly available Prometheus setup with long term storage capabilities.
+  # @helm [Thanos](https://thanos.io/) | [Helm](https://github.com/thanos-community/helm-charts) - Prepare object storage and supply its Secret reference in thanos-values.yaml.
   thanos:
-    command: helm install thanos bitnami/thanos
-    repository: https://charts.bitnami.com/bitnami
-    repository_name: bitnami
+    command: helm install thanos oci://ghcr.io/thanos-community/helm-charts/thanos --version 0.49.0 --namespace monitoring --create-namespace --values thanos-values.yaml
   # @helm [Vault](https://www.vaultproject.io/) | [GitHub](https://github.com/hashicorp/vault) | [Helm](https://www.vaultproject.io/docs/platform/k8s/helm) - HashiCorp Vault is a secrets management tool specifically designed to control access to sensitive credentials in a low-trust environment. It can be used to store sensitive values and at the same time dynamically generate access for specific services/applications on lease.
   vault:
     command: helm install vault hashicorp/vault
