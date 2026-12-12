@@ -34,6 +34,7 @@ import { composeArtifactLegacyCutover, derivePlannedArtifactOperations, prepareP
 import { CaskLauncherOperationSchema, composeSelectedCaskLaunchers } from './cask-launcher-composition.js';
 import { FlatpakLauncherOperationSchema, composeSelectedFlatpakLaunchers, flatpakLauncherCandidate } from './flatpak-launcher-composition.js';
 import { fetchImmutableArtifact } from './immutable-artifact.js';
+import { installDefaultVelornDesktop } from './velorn-bootstrap.js';
 import { createRollbackPlan } from './rollback.js';
 import { RollbackEvidenceError, RollbackLiveOwnerError, createRollbackRunStore } from './rollback-journal.js';
 import { discoverNativeServiceStateAdapters, systemdStateMatches } from './service-state-adapters.js';
@@ -412,6 +413,14 @@ const ArtifactPrepareInvocationSchema = z.strictObject({
   items: z.array(LoadPlanItemSchema).min(1).max(4096),
   approvedPlanDigest: z.string().regex(/^[a-f0-9]{64}$/), offline: z.boolean().optional(),
 });
+const VelornDesktopInvocationSchema = z.strictObject({
+  schemaVersion: z.literal(1), command: z.literal('velorn-desktop-install'),
+  profile: z.string().min(1).max(64),
+  role: z.string().min(1).max(64),
+  headless: z.boolean(),
+  restricted: z.boolean(),
+  offline: z.boolean().optional(),
+});
 const InvocationSchema = z.discriminatedUnion('command', [
   ReadOnlyInvocationSchema, RunInvocationSchema, ResumeInvocationSchema, StatusInvocationSchema, EvidenceInvocationSchema, TaskEvidenceInvocationSchema, RunsListInvocationSchema,
   BundleCreateInvocationSchema, BundleVerifyInvocationSchema, BundleInspectInvocationSchema, BundleRevokeInvocationSchema, BundleExpireInvocationSchema, BundlePlanInvocationSchema, BundleApplyInvocationSchema,
@@ -424,7 +433,7 @@ const InvocationSchema = z.discriminatedUnion('command', [
   BrokerApprovalClaimInvocationSchema,
   DeviceAuthorizationStartInvocationSchema, DeviceAuthorizationStatusInvocationSchema,
   DeviceAuthorizationWaitInvocationSchema, DeviceAuthorizationCancelInvocationSchema,
-  ProfileDesiredStateSyncInvocationSchema,
+  ProfileDesiredStateSyncInvocationSchema, VelornDesktopInvocationSchema,
 ]);
 type Invocation = z.infer<typeof InvocationSchema>;
 type OperationInvocation = Extract<Invocation, { command: 'discover' | 'validate' | 'plan' | 'run' | 'resume' | 'status' }>;
@@ -1503,6 +1512,13 @@ async function main(): Promise<void> {
     const invocation = await readInvocation(inputPath(process.argv.slice(2)));
     command = invocation.command;
     phase = 'preflight';
+    if (invocation.command === 'velorn-desktop-install') {
+      phase = 'execute';
+      mutation = 'possible';
+      const result = await installDefaultVelornDesktop({ ...invocation, offline: invocation.offline ?? false });
+      process.stdout.write(`${JSON.stringify({ schemaVersion: 1, ...result })}\n`);
+      return;
+    }
     if (invocation.command === 'evidence-verify') {
       const evidenceStore = createJournalStore({
         stateRoot: invocation.stateRoot, hostId: 'evidence-reader', bootId: 'read-only', processStart: 'read-only',
