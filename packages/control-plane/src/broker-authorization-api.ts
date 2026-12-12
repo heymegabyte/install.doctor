@@ -16,6 +16,8 @@ type BrokerAuthorizationService = Readonly<{
 
 const MAX_BODY_BYTES = 64 * 1024;
 
+class PayloadTooLargeError extends Error {}
+
 /**
  * Authenticated HTTP adapter. Authentication remains an injected boundary so production must
  * explicitly bind the existing device-token and Better Auth resolvers; missing resolvers cannot
@@ -27,36 +29,42 @@ export function createBrokerAuthorizationApi(input: Readonly<{
   resolveFreshOwner(request: Request): Promise<AuthenticatedOwner | null>;
 }>) {
   const app = new Hono();
-  const body = async (request: Request) => {
+  const body = async (request: Request): Promise<unknown> => {
     const declared = Number(request.headers.get('content-length') ?? 0);
     if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
-      throw new Response(JSON.stringify({ error: 'payload_too_large' }), {
-        status: 413, headers: { 'content-type': 'application/json' },
-      });
+      throw new PayloadTooLargeError();
     }
-    if (!request.body) throw new SyntaxError('request body is required');
-    const reader = request.body.getReader();
+    // Workerd omits the null case and leaves the chunk type unspecified.
+    const stream = request.body as ReadableStream<unknown> | null;
+    if (!stream) throw new SyntaxError('request body is required');
+    const reader = stream.getReader();
     const chunks: Uint8Array[] = [];
     let length = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
+    let chunk = await reader.read();
+    while (!chunk.done) {
+      const value = chunk.value;
+      if (!(value instanceof Uint8Array)) throw new SyntaxError('request body must contain bytes');
       length += value.byteLength;
       if (length > MAX_BODY_BYTES) {
         await reader.cancel();
-        throw new Response(JSON.stringify({ error: 'payload_too_large' }), {
-          status: 413, headers: { 'content-type': 'application/json' },
-        });
+        throw new PayloadTooLargeError();
       }
       chunks.push(value);
+      chunk = await reader.read();
     }
     const bytes = new Uint8Array(length);
     let offset = 0;
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true } as TextDecoderConstructorOptions).decode(bytes));
+    const parsed: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true } as TextDecoderConstructorOptions).decode(bytes));
+    return parsed;
   };
   const handle = (error: unknown) => {
     if (error instanceof Response) return error;
+    if (error instanceof PayloadTooLargeError) {
+      return new Response(JSON.stringify({ error: 'payload_too_large' }), {
+        status: 413, headers: { 'content-type': 'application/json' },
+      });
+    }
     if (error instanceof BrokerAuthorizationServiceError) {
       return new Response(JSON.stringify({ error: error.code }), {
         status: error.status, headers: { 'content-type': 'application/json' },

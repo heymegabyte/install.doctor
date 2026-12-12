@@ -47,9 +47,9 @@ function manifestMap(bytes: Uint8Array): Map<string, string> {
   return fields;
 }
 
-async function assertManifestArtifact(fields: Map<string, string>, prefix: string, filename: string, bytes: Uint8Array) {
+async function assertManifestArtifact(fields: Map<string, string>, releaseId: string, prefix: string, filename: string, bytes: Uint8Array) {
   const digest = await sha256(bytes);
-  if (fields.get(`${prefix}_url`) !== `https://desktop.tools/releases/${fields.get('release_id')}/${filename}`
+  if (fields.get(`${prefix}_url`) !== `https://desktop.tools/releases/${releaseId}/${filename}`
     || fields.get(`${prefix}_sha256`) !== digest
     || fields.get(`${prefix}_size`) !== String(bytes.byteLength)) throw new Error(`${prefix} bytes do not match the signed manifest`);
   return digest;
@@ -59,7 +59,7 @@ function exactDigestMap(items: unknown, label: string): Map<string, string> {
   if (!Array.isArray(items)) throw new Error(`${label} closure is missing`);
   const result = new Map<string, string>();
   for (const item of items) {
-    const parsed = z.object({ name: z.string().min(1).max(256), digest: z.object({ sha256: Digest }).passthrough() }).passthrough().safeParse(item);
+    const parsed = z.looseObject({ name: z.string().min(1).max(256), digest: z.looseObject({ sha256: Digest }) }).safeParse(item);
     if (!parsed.success || result.has(parsed.data.name)) throw new Error(`${label} closure is ambiguous`);
     result.set(parsed.data.name, parsed.data.digest.sha256);
   }
@@ -80,31 +80,32 @@ export async function projectPublicReleaseEvidence(input: EvidenceInput) {
   if (fields.get('schema_version') !== '10' || fields.get('product_id') !== 'desktop-tools'
     || fields.get('release_id') !== releaseId) throw new Error('release identity is invalid');
 
-  const catalogSha256 = await assertManifestArtifact(fields, 'catalog', 'catalog.json', input.catalog);
-  const sbomSha256 = await assertManifestArtifact(fields, 'sbom', 'release.sbom.json', input.sbom);
-  const provenanceSha256 = await assertManifestArtifact(fields, 'provenance', 'release.provenance.json', input.provenance);
-  const spdxSha256 = await assertManifestArtifact(fields, 'spdx', 'release.spdx.json', input.spdx);
-  const exploitabilitySha256 = await assertManifestArtifact(fields, 'exploitability', 'release.exploitability.json', input.exploitability);
+  const catalogSha256 = await assertManifestArtifact(fields, releaseId, 'catalog', 'catalog.json', input.catalog);
+  const sbomSha256 = await assertManifestArtifact(fields, releaseId, 'sbom', 'release.sbom.json', input.sbom);
+  const provenanceSha256 = await assertManifestArtifact(fields, releaseId, 'provenance', 'release.provenance.json', input.provenance);
+  const spdxSha256 = await assertManifestArtifact(fields, releaseId, 'spdx', 'release.spdx.json', input.spdx);
+  const exploitabilitySha256 = await assertManifestArtifact(fields, releaseId, 'exploitability', 'release.exploitability.json', input.exploitability);
 
-  const catalog = z.array(z.object({ name: z.string().min(1).max(256) }).passthrough()).parse(parseJson(input.catalog, 'catalog'));
-  const sbom = z.object({ bomFormat: z.literal('CycloneDX'), specVersion: z.literal('1.6'), version: z.literal(1),
-    metadata: z.object({ component: z.object({ name: z.literal('desktop-tools-release'), version: z.string() }).passthrough() }).passthrough(),
-    components: z.array(z.object({ name: z.string(), hashes: z.array(z.object({ alg: z.string(), content: Digest }).passthrough()) }).passthrough()),
-  }).passthrough().parse(parseJson(input.sbom, 'SBOM'));
+  const catalog = z.array(z.looseObject({ name: z.string().min(1).max(256) })).parse(parseJson(input.catalog, 'catalog'));
+  const sbom = z.looseObject({ bomFormat: z.literal('CycloneDX'), specVersion: z.literal('1.6'), version: z.literal(1),
+    metadata: z.looseObject({ component: z.looseObject({ name: z.literal('desktop-tools-release'), version: z.string() }) }),
+    components: z.array(z.looseObject({ name: z.string(), hashes: z.array(z.looseObject({ alg: z.string(), content: Digest })) })),
+  }).parse(parseJson(input.sbom, 'SBOM'));
   if (sbom.metadata.component.version !== releaseId) throw new Error('SBOM release identity mismatch');
   const sbomClosure = new Map<string, string>();
   for (const component of sbom.components) {
     const hashes = component.hashes.filter(hash => hash.alg === 'SHA-256');
-    if (hashes.length !== 1 || sbomClosure.has(component.name)) throw new Error('SBOM closure is ambiguous');
-    sbomClosure.set(component.name, hashes[0]!.content);
+    const [hash] = hashes;
+    if (!hash || hashes.length !== 1 || sbomClosure.has(component.name)) throw new Error('SBOM closure is ambiguous');
+    sbomClosure.set(component.name, hash.content);
   }
 
-  const provenance = z.object({ _type: z.literal('https://in-toto.io/Statement/v1'),
+  const provenance = z.looseObject({ _type: z.literal('https://in-toto.io/Statement/v1'),
     predicateType: z.literal('https://slsa.dev/provenance/v1'),
-    subject: z.array(z.unknown()), predicate: z.object({ buildDefinition: z.object({
-      buildType: z.string(), externalParameters: z.object({ releaseId: z.string(), sourceCommit: z.string() }).passthrough(),
-    }).passthrough(), runDetails: z.object({ builder: z.object({ id: z.string() }).passthrough() }).passthrough() }).passthrough(),
-  }).passthrough().parse(parseJson(input.provenance, 'provenance'));
+    subject: z.array(z.unknown()), predicate: z.looseObject({ buildDefinition: z.looseObject({
+      buildType: z.string(), externalParameters: z.looseObject({ releaseId: z.string(), sourceCommit: z.string() }),
+    }), runDetails: z.looseObject({ builder: z.looseObject({ id: z.string() }) }) }),
+  }).parse(parseJson(input.provenance, 'provenance'));
   if (provenance.predicate.buildDefinition.externalParameters.releaseId !== releaseId
     || provenance.predicate.buildDefinition.externalParameters.sourceCommit !== fields.get('source_commit')) {
     throw new Error('provenance release identity mismatch');
@@ -114,22 +115,23 @@ export async function projectPublicReleaseEvidence(input: EvidenceInput) {
     throw new Error('catalog provenance does not bind the exact release closure');
   }
 
-  const spdx = z.object({ '@context': z.literal('https://spdx.org/rdf/3.0.1/spdx-context.jsonld'), '@graph': z.array(z.unknown()) })
-    .passthrough().parse(parseJson(input.spdx, 'SPDX'));
+  const spdx = z.looseObject({ '@context': z.literal('https://spdx.org/rdf/3.0.1/spdx-context.jsonld'), '@graph': z.array(z.unknown()) })
+    .parse(parseJson(input.spdx, 'SPDX'));
   const spdxFiles = new Map<string, string>();
   for (const raw of spdx['@graph']) {
-    const file = z.object({ type: z.string(), name: z.string().optional(), verifiedUsing: z.array(z.object({
+    const file = z.looseObject({ type: z.string(), name: z.string().optional(), verifiedUsing: z.array(z.looseObject({
       type: z.string(), algorithm: z.string(), hashValue: Digest,
-    }).passthrough()).optional() }).passthrough().parse(raw);
+    })).optional() }).parse(raw);
     if (file.type !== 'software_File') continue;
     const hashes = (file.verifiedUsing ?? []).filter(hash => hash.type === 'Hash' && hash.algorithm === 'sha256');
-    if (!file.name || hashes.length !== 1 || spdxFiles.has(file.name)) throw new Error('SPDX closure is ambiguous');
-    spdxFiles.set(file.name, hashes[0]!.hashValue);
+    const [hash] = hashes;
+    if (!file.name || !hash || hashes.length !== 1 || spdxFiles.has(file.name)) throw new Error('SPDX closure is ambiguous');
+    spdxFiles.set(file.name, hash.hashValue);
   }
   if (!mapsEqual(spdxFiles, provenanceClosure)) throw new Error('SPDX does not bind the exact release closure');
 
   const vex = z.object({ schemaVersion: z.literal(1), kind: z.literal('desktop-tools-release-exploitability'),
-    releaseId: ReleaseId, createdAt: z.string().datetime(), spdx: z.object({ specVersion: z.literal('3.0.1'), sha256: Digest }).strict(),
+    releaseId: ReleaseId, createdAt: z.iso.datetime(), spdx: z.object({ specVersion: z.literal('3.0.1'), sha256: Digest }).strict(),
     releaseClosure: z.object({ sha256: Digest, artifacts: z.record(z.string(), Digest) }).strict(), assessments: z.array(Assessment).max(10_000),
   }).strict().parse(parseJson(input.exploitability, 'exploitability'));
   if (vex.releaseId !== releaseId || vex.spdx.sha256 !== spdxSha256
@@ -163,7 +165,7 @@ export async function readReleaseEvidenceObject(body: ReadableStream<Uint8Array>
     throw new Error('release evidence object size is invalid');
   }
   const reader = body.getReader(); const chunks: Uint8Array[] = []; let size = 0;
-  while (true) {
+  for (;;) {
     const { done, value } = await reader.read(); if (done) break;
     size += value.byteLength; if (size > MAX_EVIDENCE_BYTES) { await reader.cancel(); throw new Error('release evidence object exceeds limit'); }
     chunks.push(value);

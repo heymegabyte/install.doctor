@@ -8,20 +8,20 @@ const id = z.string().min(1).max(128).regex(/^[a-z0-9][a-z0-9._-]*$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const MAX_DELEGATION_BYTES = 64 * 1024;
 
-const ActiveV9ReleaseAuthority = z.object({
+const ActiveV9ReleaseAuthority = z.looseObject({
   product: z.literal('desktop-tools'),
   schemaVersion: z.literal(9),
   channel: z.literal('stable'),
   releaseId: id,
-  createdAt: z.number().int().positive().safe(),
-  expiresAt: z.number().int().positive().safe(),
+  createdAt: z.number().int().positive(),
+  expiresAt: z.number().int().positive(),
   brokerApproval: z.object({
-    delegationUrl: z.string().url(),
+    delegationUrl: z.url(),
     delegationSha256: digest,
     delegationSize: z.number().int().positive().max(MAX_DELEGATION_BYTES),
-    minimumRevocationEpoch: z.number().int().nonnegative().safe(),
+    minimumRevocationEpoch: z.number().int().nonnegative(),
   }).strict(),
-}).passthrough().superRefine((value, context) => {
+}).superRefine((value, context) => {
   if (value.brokerApproval.delegationUrl
     !== `https://desktop.tools/releases/${value.releaseId}/broker-approval-signer-delegation.json`) {
     context.addIssue({ code: 'custom', message: 'broker delegation URL differs from immutable release identity' });
@@ -31,11 +31,11 @@ const ActiveV9ReleaseAuthority = z.object({
 type Bucket = { get(key: string): Promise<unknown> };
 const BucketSchema = z.custom<Bucket>(value => typeof value === 'object' && value !== null
   && 'get' in value && typeof value.get === 'function');
-const StoredObject = z.object({
+const StoredObject = z.looseObject({
   body: z.custom<ReadableStream<Uint8Array>>(value => typeof ReadableStream !== 'undefined'
     && value instanceof ReadableStream),
   size: z.number().int().nonnegative().optional(),
-}).passthrough();
+});
 
 export type ActiveV9ReleaseAuthorityValue = z.infer<typeof ActiveV9ReleaseAuthority>;
 
@@ -66,7 +66,7 @@ async function readExact(storedValue: unknown, declaredSize: number): Promise<Ui
   const reader = stored.body.getReader();
   const result = new Uint8Array(declaredSize);
   let offset = 0;
-  while (true) {
+  for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     if (offset + value.byteLength > declaredSize) {
@@ -120,7 +120,8 @@ export async function loadImmutableBrokerReleaseDelegation(input: Readonly<{
   catch { throw new Error('broker delegation is not canonical UTF-8 JSON'); }
   const delegation = BrokerApprovalSignerDelegation.parse(decoded);
   if (!same(bytes, canonicalBytes(delegation))) throw new Error('broker delegation is not canonical JSON');
-  if (delegation.product !== release.product || delegation.releaseId !== release.releaseId
+  // Both schemas require the desktop-tools product before authority is compared.
+  if (delegation.releaseId !== release.releaseId
     || delegation.channel !== release.channel
     || delegation.revocationEpoch < release.brokerApproval.minimumRevocationEpoch) {
     throw new Error('broker delegation identity or revocation policy differs from release authority');

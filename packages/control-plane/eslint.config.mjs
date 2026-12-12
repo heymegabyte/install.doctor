@@ -6,14 +6,7 @@ const tsconfigRootDir = fileURLToPath(new URL('../../', import.meta.url));
 // Each path has existing strict source diagnostics. Remove it once the module passes.
 const pendingSourceFiles = [
   'src/better-auth-options.ts',
-  'src/broker-authorization-api.ts',
-  'src/broker-authorization-composition.ts',
-  'src/broker-authorization-service.ts',
-  'src/broker-production-authorities.ts',
-  'src/broker-release-delegation-loader.ts',
   'src/index.ts',
-  'src/privileged-step-up.ts',
-  'src/release-evidence-view.ts',
 ].map(file => `packages/control-plane/${file}`);
 
 export default [

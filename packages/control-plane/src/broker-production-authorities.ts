@@ -3,7 +3,7 @@ import { validateProfileDirectory } from '../../aid-core/src/profile-resolution.
 
 const id = z.string().min(1).max(128).regex(/^[a-z0-9][a-z0-9._-]*$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const timestamp = z.string().datetime({ offset: true });
+const timestamp = z.iso.datetime({ offset: true });
 const authenticationActor = z.string().min(3).max(256).regex(/^better-auth-user:[A-Za-z0-9._~-]+$/);
 
 type D1Statement = {
@@ -40,7 +40,9 @@ export function createBrokerProductionAuthorities(input: Readonly<{
   publicProfiles: unknown;
   now?: () => Date;
 }>) {
-  if (!input.database || typeof input.database.prepare !== 'function') throw new Error('broker authorities require D1');
+  const database: unknown = input.database;
+  if (!database || (typeof database !== 'object' && typeof database !== 'function')
+    || typeof Reflect.get(database, 'prepare') !== 'function') throw new Error('broker authorities require D1');
   const profiles = validateProfileDirectory(input.publicProfiles);
   const profilesById = new Map(profiles.map(profile => [profile.id, profile] as const));
   const now = input.now ?? (() => new Date());
@@ -73,9 +75,9 @@ export function createBrokerProductionAuthorities(input: Readonly<{
     profile: Object.freeze({
       async resolve(profileId: string) {
         const profile = profilesById.get(id.parse(profileId));
-        if (!profile || !profile.enabled || profile.visibility !== 'public-bootstrap') return null;
-        return Object.freeze({ profileId: profile.id, tenantId: profile.tenantId, revision: profile.revision,
-          digest: profile.digest, visibility: profile.visibility, enabled: true as const });
+        if (!profile || !profile.enabled || profile.visibility !== 'public-bootstrap') return Promise.resolve(null);
+        return Promise.resolve(Object.freeze({ profileId: profile.id, tenantId: profile.tenantId, revision: profile.revision,
+          digest: profile.digest, visibility: profile.visibility, enabled: true as const }));
       },
     }),
 
@@ -99,10 +101,10 @@ export function createBrokerProductionAuthorities(input: Readonly<{
 
 /** Project a Better Auth session into the stable actor used by tenant authority. */
 export function authenticatedOwnerFromBetterAuthSession(raw: unknown) {
-  const parsed = z.object({
-    user: z.object({ id: z.string().min(1).max(200).regex(/^[A-Za-z0-9._~-]+$/) }).passthrough(),
-    session: z.object({ createdAt: z.union([timestamp, z.date()]) }).passthrough(),
-  }).passthrough().safeParse(raw);
+  const parsed = z.looseObject({
+    user: z.looseObject({ id: z.string().min(1).max(200).regex(/^[A-Za-z0-9._~-]+$/) }),
+    session: z.looseObject({ createdAt: z.union([timestamp, z.date()]) }),
+  }).safeParse(raw);
   if (!parsed.success) return null;
   const authenticatedAt = parsed.data.session.createdAt instanceof Date
     ? parsed.data.session.createdAt.toISOString() : parsed.data.session.createdAt;

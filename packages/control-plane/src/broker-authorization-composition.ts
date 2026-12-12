@@ -17,11 +17,11 @@ import { createBrokerReviewedPlanD1Store } from './broker-reviewed-plan-d1-store
 import type { AuthenticatedOwner } from './owner-approval.ts';
 
 const id = z.string().min(1).max(128).regex(/^[a-z0-9][a-z0-9._-]*$/);
-const ActiveRelease = z.object({
+const ActiveRelease = z.looseObject({
   schemaVersion: z.literal(9), product: z.literal('desktop-tools'), channel: z.literal('stable'),
-  releaseId: id, createdAt: z.number().int().positive().safe(), expiresAt: z.number().int().positive().safe(),
+  releaseId: id, createdAt: z.number().int().positive(), expiresAt: z.number().int().positive(),
   brokerApproval: z.unknown(),
-}).passthrough();
+});
 
 type RunStoreDatabase = Parameters<typeof createBrokerRunIntentD1Store>[0];
 type ApprovalStoreDatabase = Parameters<typeof createBrokerApprovalD1Store>[0];
@@ -44,8 +44,15 @@ export interface BrokerAuthorizationCompositionDependencies {
   readonly randomApprovalId?: () => string;
 }
 
-function requiredFunction(value: unknown, name: string): asserts value is (...args: never[]) => unknown {
+function requiredFunction(value: unknown, name: string): void {
   if (typeof value !== 'function') throw new Error(`broker authorization composition requires ${name}`);
+}
+
+function requiredMethod(value: unknown, key: string, name: string): void {
+  const method: unknown = ((typeof value === 'object' && value !== null) || typeof value === 'function')
+    ? Reflect.get(value, key)
+    : undefined;
+  requiredFunction(method, name);
 }
 
 /**
@@ -53,20 +60,19 @@ function requiredFunction(value: unknown, name: string): asserts value is (...ar
  * legacy credential, mutable release, or signer-policy fallback is consulted by this factory.
  */
 export function createBrokerAuthorizationComposition(input: BrokerAuthorizationCompositionDependencies) {
-  if (!input || typeof input !== 'object') throw new Error('broker authorization composition dependencies are required');
+  const dependencies: unknown = input;
+  if (!dependencies || typeof dependencies !== 'object') throw new Error('broker authorization composition dependencies are required');
   requiredFunction(input.resolveActiveRelease, 'an active release resolver');
   requiredFunction(input.resolveDevice, 'a device resolver');
   requiredFunction(input.resolveFreshOwner, 'a fresh owner resolver');
-  requiredFunction(input.deviceAuthority?.resolve, 'a device authority');
-  requiredFunction(input.publicProfileAuthority?.resolve, 'a public profile authority');
-  requiredFunction(input.planAuthority?.reconstruct, 'an exact plan authority');
-  requiredFunction(input.planAuthority?.reconstructCurrentAuthority, 'a current reviewed-plan authority');
-  requiredFunction(input.tenantOwnerAuthority?.resolveForTenant, 'a tenant owner authority');
-  if (!input.database || typeof input.database.prepare !== 'function') throw new Error('broker authorization composition requires D1');
-  if (!input.releaseBucket || typeof (input.releaseBucket as { get?: unknown }).get !== 'function') {
-    throw new Error('broker authorization composition requires an immutable release bucket');
-  }
-  if (!input.signerService || typeof input.signerService.fetch !== 'function') throw new Error('broker authorization composition requires a managed signer service');
+  requiredMethod(input.deviceAuthority, 'resolve', 'a device authority');
+  requiredMethod(input.publicProfileAuthority, 'resolve', 'a public profile authority');
+  requiredMethod(input.planAuthority, 'reconstruct', 'an exact plan authority');
+  requiredMethod(input.planAuthority, 'reconstructCurrentAuthority', 'a current reviewed-plan authority');
+  requiredMethod(input.tenantOwnerAuthority, 'resolveForTenant', 'a tenant owner authority');
+  requiredMethod(input.database, 'prepare', 'D1');
+  requiredMethod(input.releaseBucket, 'get', 'an immutable release bucket');
+  requiredMethod(input.signerService, 'fetch', 'a managed signer service');
   const signerKeyId = id.parse(input.signerKeyId);
   const now = input.now ?? (() => new Date());
   const runStore = createBrokerRunIntentD1Store(input.database, { now });
@@ -92,7 +98,7 @@ export function createBrokerAuthorizationComposition(input: BrokerAuthorizationC
     plan: input.planAuthority,
     owner: input.tenantOwnerAuthority,
     runIntent: { load: runIntentId => runStore.loadRunIntent(runIntentId) },
-    release: { async resolveActive(channel) {
+    release: { async resolveActive(channel: unknown) {
       if (channel !== 'stable') throw new Error('only the immutable stable release is authoritative');
       const release = await activeRelease();
       return { product: release.product, channel: release.channel, releaseId: release.releaseId,
@@ -106,11 +112,10 @@ export function createBrokerAuthorizationComposition(input: BrokerAuthorizationC
       return (await releaseAuthority(releaseId))?.delegation ?? null;
     },
     persistApprovedState(value: unknown) {
-      return (approvalStore as typeof approvalStore & { persistApprovedState(value: unknown): Promise<boolean> })
-        .persistApprovedState(value);
+      return approvalStore.persistApprovedState(value);
     },
     async approve(request: unknown) {
-      const parsed = z.object({ grantId: id }).passthrough().parse(request);
+      const parsed = z.looseObject({ grantId: id }).parse(request);
       const state = await approvalStore.loadExactState(request as never) as { grant?: { releaseId?: unknown; grantId?: unknown } } | null;
       const releaseId = id.parse(state?.grant?.releaseId);
       if (state?.grant?.grantId !== parsed.grantId) throw new Error('approval state grant differs from request');

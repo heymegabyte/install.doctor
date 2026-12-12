@@ -152,7 +152,8 @@ export function createBrokerAuthorizationService(input: Readonly<{
     } catch {
       throw new BrokerAuthorizationServiceError('authority_unavailable', 503);
     }
-    const { now: _observedAt, ...reviewedAuthority } = current;
+    const reviewedAuthority: Partial<CurrentPlanAuthority> = { ...current };
+    delete reviewedAuthority.now;
     const binding = createReviewedPlanBinding({
       schemaVersion: 1,
       reviewId: intent.runIntentId,
@@ -193,6 +194,7 @@ export function createBrokerAuthorizationService(input: Readonly<{
         throw new BrokerAuthorizationServiceError('exact_binding_mismatch', 409);
       }
       await admitCurrentReviewedPlan(intent, reviewed.reviewedPlan);
+      if (!owner) throw new BrokerAuthorizationServiceError('reauthentication_required', 401);
       const decidedAt = now();
       const decision: BrokerOwnerDecisionValue = BrokerOwnerDecision.parse({
         schemaVersion: 1,
@@ -208,7 +210,7 @@ export function createBrokerAuthorizationService(input: Readonly<{
         consentDigest: intent.consentDigest,
         ownerActorId: reviewed.ownerActorId,
         decision: request.decision,
-        ownerReauthenticatedAt: owner!.authenticatedAt,
+        ownerReauthenticatedAt: owner.authenticatedAt,
         decidedAt: decidedAt.toISOString(),
         expiresAt: new Date(decidedAt.getTime() + DECISION_LIFETIME_MS).toISOString(),
       });

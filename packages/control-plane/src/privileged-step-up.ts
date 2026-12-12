@@ -10,7 +10,7 @@ export const PRIVILEGED_STEP_UP_SCOPES = [
 const identifier = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._~-]*$/);
 const actor = z.string().min(1).max(240).regex(/^better-auth-user:[A-Za-z0-9._~-]+$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const timestamp = z.string().datetime({ offset: true });
+const timestamp = z.iso.datetime({ offset: true });
 const scope = z.enum(PRIVILEGED_STEP_UP_SCOPES);
 
 export const PrivilegedStepUpBinding = z.strictObject({
@@ -19,7 +19,10 @@ export const PrivilegedStepUpBinding = z.strictObject({
   target: z.strictObject({ kind: z.enum(['device', 'host', 'plan', 'recovery']), id: identifier }),
   planDigest: digest,
   scopes: z.array(scope).min(1).max(PRIVILEGED_STEP_UP_SCOPES.length)
-    .refine(values => values.length === new Set(values).size && values.every((value, index) => index === 0 || values[index - 1]! < value),
+    .refine(values => values.every((value, index) => {
+      const next = values[index + 1];
+      return next === undefined || value < next;
+    }),
       'scopes must be unique and sorted'),
 });
 
@@ -79,13 +82,13 @@ export function verifiedPasskeySessionFromBetterAuth(
   credentialRevocationEpoch: number,
 ): VerifiedPasskeySession | null {
   const completed = z.object({
-    user: z.object({ id: z.string().min(1).max(200).regex(/^[A-Za-z0-9._~-]+$/) }).passthrough(),
+    user: z.object({ id: z.string().min(1).max(200).regex(/^[A-Za-z0-9._~-]+$/) }).loose(),
     session: z.object({
       id: identifier,
       createdAt: z.union([timestamp, z.date()]),
-    }).passthrough(),
-  }).passthrough().safeParse(completedInput);
-  const request = z.object({ response: z.object({ id: identifier }).passthrough() }).passthrough().safeParse(requestInput);
+    }).loose(),
+  }).loose().safeParse(completedInput);
+  const request = z.object({ response: z.object({ id: identifier }).loose() }).loose().safeParse(requestInput);
   if (!completed.success || !request.success || origin !== DESKTOP_TOOLS_CANONICAL_AUTH_ORIGIN
     || !Number.isSafeInteger(credentialRevocationEpoch) || credentialRevocationEpoch < 0) return null;
   return {
