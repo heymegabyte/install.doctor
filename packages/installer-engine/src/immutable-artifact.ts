@@ -1,6 +1,7 @@
 import { constants } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmod, link, lstat, open, readdir, realpath, rm } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 import { ImmutableArtifactDescriptorSchema } from './contracts.js';
@@ -14,8 +15,12 @@ type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 const redirectStatuses = new Set([301, 302, 303, 307, 308]);
 const redirectOrigins = new Set(['https://github.com', 'https://release-assets.githubusercontent.com', 'https://objects.githubusercontent.com']);
 
-function sha256(bytes: Uint8Array): string {
-  return createHash('sha256').update(bytes).digest('hex');
+async function hashFile(handle: FileHandle): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of handle.createReadStream({ autoClose: false })) {
+    hash.update(chunk);
+  }
+  return hash.digest('hex');
 }
 
 async function assertPrivateCacheRoot(cacheRoot: string): Promise<string> {
@@ -58,7 +63,7 @@ async function recoverInterruptedPublication(
   try {
     const current = await handle.stat();
     if (current.dev !== candidate.dev || current.ino !== candidate.ino || current.nlink !== candidate.nlink
-      || sha256(await handle.readFile()) !== expected.sha256) return;
+      || await hashFile(handle) !== expected.sha256) return;
   } finally { await handle.close(); }
   const publicationName = new RegExp(`^\\.${expected.sha256}\\.[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.tmp$`);
   let removed = false;
@@ -102,8 +107,7 @@ async function inspectCandidate(path: string, expected: ImmutableArtifactDescrip
     if (current.dev !== metadata.dev || current.ino !== metadata.ino || current.size !== metadata.size) {
       throw new ImmutableArtifactError('cached artifact changed during inspection');
     }
-    const bytes = await handle.readFile();
-    if (sha256(bytes) !== expected.sha256) throw new ImmutableArtifactError('cached artifact digest mismatch');
+    if (await hashFile(handle) !== expected.sha256) throw new ImmutableArtifactError('cached artifact digest mismatch');
   } finally { await handle.close(); }
   return 'valid';
 }
@@ -116,28 +120,31 @@ function parseContentLength(response: Response, expected: number): void {
   }
 }
 
-async function boundedBody(response: Response, expected: number): Promise<Buffer> {
+async function writeBoundedBody(response: Response, expected: number, stage: FileHandle): Promise<string> {
   if (!response.body) throw new ImmutableArtifactError('artifact response has no body');
   const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
+  const hash = createHash('sha256');
   let total = 0;
-  for (;;) {
-    const part = await reader.read();
-    if (part.done) break;
-    total += part.value.byteLength;
-    if (total > expected) {
-      await reader.cancel().catch(() => undefined);
-      throw new ImmutableArtifactError('artifact response exceeds its declared size');
+  try {
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) break;
+      total += part.value.byteLength;
+      if (total > expected) throw new ImmutableArtifactError('artifact response exceeds its declared size');
+      hash.update(part.value);
+      await stage.writeFile(part.value);
     }
-    chunks.push(part.value);
+    if (total !== expected) throw new ImmutableArtifactError('artifact response size does not match its descriptor');
+    return hash.digest('hex');
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
   }
-  if (total !== expected) throw new ImmutableArtifactError('artifact response size does not match its descriptor');
-  return Buffer.concat(chunks.map(chunk => Buffer.from(chunk)), total);
 }
 
 async function download(input: {
-  url: string; expectedSize: number; fetcher: Fetcher; timeoutMs: number; maximumRedirects: number;
-}): Promise<Buffer> {
+  url: string; expectedSize: number; fetcher: Fetcher; timeoutMs: number; maximumRedirects: number; stage: FileHandle;
+}): Promise<string> {
   let current = input.url;
   const controller = new AbortController();
   const timer = setTimeout(() => { controller.abort(); }, input.timeoutMs);
@@ -165,7 +172,7 @@ async function download(input: {
       }
       if (response.status !== 200) throw new ImmutableArtifactError(`artifact transport returned HTTP ${String(response.status)}`);
       parseContentLength(response, input.expectedSize);
-      return await boundedBody(response, input.expectedSize);
+      return await writeBoundedBody(response, input.expectedSize, input.stage);
     }
     throw new ImmutableArtifactError('artifact redirect limit exceeded');
   } finally { clearTimeout(timer); }
@@ -192,19 +199,19 @@ export async function fetchImmutableArtifact(input: {
   }
   const timeoutMs = z.number().int().min(1_000).max(120_000).parse(input.timeoutMs ?? 30_000);
   const maximumRedirects = z.number().int().min(0).max(5).parse(input.maximumRedirects ?? 3);
-  const bytes = await download({
-    url: descriptor.source.url,
-    expectedSize: descriptor.source.sizeBytes,
-    fetcher: input.fetcher ?? fetch,
-    timeoutMs,
-    maximumRedirects,
-  });
-  if (sha256(bytes) !== descriptor.source.sha256) throw new ImmutableArtifactError('artifact digest does not match its descriptor');
   const stage = join(cacheRoot, `.${descriptor.source.sha256}.${randomUUID()}.tmp`);
   let handle;
   try {
     handle = await open(stage, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
-    await handle.writeFile(bytes);
+    const digest = await download({
+      url: descriptor.source.url,
+      expectedSize: descriptor.source.sizeBytes,
+      fetcher: input.fetcher ?? fetch,
+      timeoutMs,
+      maximumRedirects,
+      stage: handle,
+    });
+    if (digest !== descriptor.source.sha256) throw new ImmutableArtifactError('artifact digest does not match its descriptor');
     await handle.sync();
     await handle.close();
     handle = undefined;

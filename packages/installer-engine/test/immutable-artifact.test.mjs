@@ -159,3 +159,40 @@ test('an unknown hard link remains cache poisoning and is never removed automati
   await assert.rejects(fetchImmutableArtifact({ descriptor, cacheRoot: state.cacheRoot, offline: true }), /unsafe inode metadata/);
   assert.deepEqual((await readdir(state.cacheRoot)).sort(), [sha256, 'unrecognized-hardlink'].sort());
 });
+
+test('an interrupted chunked download removes its private stage and can be retried', async t => {
+  const { cacheRoot } = await fixture(t);
+  let firstChunk = true;
+  const interrupted = new ReadableStream({
+    async pull(controller) {
+      if (!firstChunk) {
+        const [stage] = await readdir(cacheRoot);
+        assert(stage);
+        assert(stage.endsWith('.tmp'));
+        assert.equal((await lstat(join(cacheRoot, stage))).size, 5);
+        controller.error(new Error('interrupted transport'));
+        return;
+      }
+      firstChunk = false;
+      controller.enqueue(bytes.subarray(0, 5));
+    },
+  }, { highWaterMark: 0 });
+
+  await assert.rejects(fetchImmutableArtifact({
+    descriptor, cacheRoot, fetcher: async () => new Response(interrupted),
+  }), /interrupted transport/);
+  assert.deepEqual(await readdir(cacheRoot), []);
+
+  const complete = new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes.subarray(0, 5));
+      controller.enqueue(bytes.subarray(5));
+      controller.close();
+    },
+  });
+  const artifact = await fetchImmutableArtifact({
+    descriptor, cacheRoot, fetcher: async () => new Response(complete),
+  });
+  assert.deepEqual(await readFile(artifact.candidatePath), bytes);
+  assert.deepEqual(await readdir(cacheRoot), [sha256]);
+});
