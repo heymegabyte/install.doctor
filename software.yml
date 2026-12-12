@@ -8849,6 +8849,14 @@ softwarePackages:
     _desc: QLStephen is a Quick Look plugin for macOS that allows you to view plain text files without a file extension. It enables you to preview files like README, CHANGELOG, or any text file that doesn't have a recognized extension directly in the Quick Look feature of macOS. This plugin enhances the usability of Quick Look by providing support for a wider range of file types, making it easier to quickly glance through text-based files without needing to open them in a separate application.
     _github: https://github.com/whomwah/qlstephen
     cask: qlstephen
+  qlty:
+    _default: false
+    _name: Qlty
+    _short: Lint and format code across multiple languages.
+    _github: https://github.com/qltysh/qlty
+    _home: https://qlty.sh/
+    _bin: qlty
+    brew: qltysh/tap/qlty
   qlvideo:
     _name: QLVideo
     _short: QLVideo is a Quick Look plugin for macOS that allows you to preview video files directly in the Finder without opening them in a separate application.
