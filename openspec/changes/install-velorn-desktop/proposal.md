@@ -1,6 +1,6 @@
 # Install Velorn on supported desktop profiles
 
-**Architect:** Codex
+**Architect:** codex
 
 **Architect Role:** assigned
 

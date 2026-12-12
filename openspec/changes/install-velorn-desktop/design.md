@@ -1,6 +1,6 @@
 # Design
 
-**Architect:** Codex
+**Architect:** codex
 
 **Architect Role:** assigned
 
