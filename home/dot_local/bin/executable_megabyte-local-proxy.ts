@@ -830,7 +830,8 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
         req.headers,
         cargoSparseCrateName !== null,
       );
-      if (nexusOnlyNpmScope && candidate.tag === "MISS-VIA-NEXUS" && remote.accessSignIn) {
+      if (nexusOnlyNpmScope && candidate.tag === "MISS-VIA-NEXUS" &&
+          (remote.accessSignIn || remote.status === 401 || remote.status === 403)) {
         lastStatus = 502;
         lastBody = Buffer.from("Private npm registry authentication required. Use the approved Nexus credential route.\n", "utf8");
         continue;

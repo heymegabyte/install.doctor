@@ -65,6 +65,11 @@ test("an npm cache survives a Nexus outage and still serves cold public artifact
         });
         return Promise.resolve(response);
       }
+      if (url.pathname === "/repository/npm-group/@theme-tools%2faccess-forbidden-fixture") {
+        return Promise.resolve(new Response("fixture login contents", {
+          status: 403, headers: { "content-type": "text/html" },
+        }));
+      }
       if (url.origin === "https://registry.npmjs.org") {
         return fetchImpl(${JSON.stringify(nexus)} + "/public" + url.pathname, options);
       }
@@ -100,6 +105,9 @@ test("an npm cache survives a Nexus outage and still serves cold public artifact
   const accessError = await accessDenied.text();
   assert.match(accessError, /Private npm registry authentication required/);
   assert.doesNotMatch(accessError, /fixture login contents|cloudflareaccess/);
+  const accessForbidden = await fetch(proxy + "/repository/npm-group/@theme-tools%2faccess-forbidden-fixture");
+  assert.equal(accessForbidden.status, 502);
+  assert.equal(await accessForbidden.text(), accessError);
 
   const startupDigest = createHash("sha256").update(source).digest("hex");
   const replacementPath = join(cache, "replacement.ts");
