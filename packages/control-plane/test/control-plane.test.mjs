@@ -1718,6 +1718,31 @@ void test('Control Plane release serving fails closed for unavailable storage, m
   assert.deepEqual(requestedKeys, ['bootstrap/release-1/manifest'], 'invalid paths never reach object storage');
 });
 
+void test('Release evidence stays apex-only and keeps storage failure responses', async () => {
+  const app = await loadWorkerApp();
+  const pathname = '/api/releases/release-1/evidence';
+  /** @type {string[]} */
+  const requestedKeys = [];
+  const RELEASES = {
+    get(/** @type {string} */ key) {
+      requestedKeys.push(key);
+      return Promise.resolve(null);
+    },
+  };
+  const legacy = await app.fetch(new Request(`https://app.install.doctor${pathname}`), { ...TEST_ENV, RELEASES });
+  assert.equal(legacy.status, 404);
+  assert.deepEqual(requestedKeys, []);
+
+  const unavailable = await app.fetch(new Request(`https://desktop.tools${pathname}`), TEST_ENV);
+  assert.equal(unavailable.status, 503);
+  assert.equal(errorResponse.parse(await unavailable.json()).error, 'release_evidence_unavailable');
+
+  const missing = await app.fetch(new Request(`https://desktop.tools${pathname}`), { ...TEST_ENV, RELEASES });
+  assert.equal(missing.status, 404);
+  assert.equal(errorResponse.parse(await missing.json()).error, 'release_not_found');
+  assert.deepEqual(requestedKeys, ['desktop-tools/bootstrap/release-1/manifest']);
+});
+
 void test('Rendered /start executes only an authentic, current release and scrubs its child environment', async (t) => {
   const fixture = makeBootstrapRuntimeFixture(t);
   const { renderBootstrap } = await import('../src/bootstrap.ts');

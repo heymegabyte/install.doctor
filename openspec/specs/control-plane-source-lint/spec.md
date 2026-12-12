@@ -31,3 +31,10 @@ The Control Plane SHALL apply the shared strict typed lint profile to its Better
 #### Scenario: Worker and migration fixture construct options
 - **WHEN** the Worker supplies D1 or the parity fixture supplies Node SQLite
 - **THEN** preserve the database value through a typed boundary and validate the resulting options
+
+### Requirement: Check the immutable release routes
+The Control Plane SHALL apply the shared strict source lint profile to the immutable release artifact and public evidence routes.
+
+#### Scenario: A release route is defined
+- **WHEN** the Worker mounts the release artifact and evidence routes
+- **THEN** check their source with strict lint and verify the existing HTTP contracts through the normal Worker entrypoint
