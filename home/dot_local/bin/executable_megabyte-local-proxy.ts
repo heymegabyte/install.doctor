@@ -67,6 +67,7 @@ interface ProxyTelemetryCounters {
 }
 
 interface RemoteFetchResult {
+  readonly accessSignIn?: true;
   readonly status: number;
   readonly contentType: string;
   readonly body: Buffer;
@@ -491,6 +492,14 @@ async function fetchUpstreamArtifact(
     redirect: "follow",
     signal: AbortSignal.timeout(CONFIG.upstreamTimeoutMs),
   });
+  if (response.redirected && response.url) {
+    const finalUrl = new URL(response.url);
+    if (finalUrl.hostname.endsWith(".cloudflareaccess.com") &&
+        finalUrl.pathname.startsWith("/cdn-cgi/access/login/")) {
+      await response.body?.cancel();
+      return { accessSignIn: true, status: 502, contentType: "text/plain", body: Buffer.alloc(0) };
+    }
+  }
   const arrayBuffer = await response.arrayBuffer();
   return {
     status: response.status,
@@ -821,6 +830,11 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
         req.headers,
         cargoSparseCrateName !== null,
       );
+      if (nexusOnlyNpmScope && candidate.tag === "MISS-VIA-NEXUS" && remote.accessSignIn) {
+        lastStatus = 502;
+        lastBody = Buffer.from("Private npm registry authentication required. Use the approved Nexus credential route.\n", "utf8");
+        continue;
+      }
       if (remote.status === 200 && hasInvalidArtifactType(remote.contentType)) continue;
       if (remote.status === 200) {
         if (cargoSparseCrateName !== null && !isValidCargoSparseIndexBody(remote.body, cargoSparseCrateName)) {

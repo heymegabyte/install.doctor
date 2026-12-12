@@ -55,6 +55,16 @@ test("an npm cache survives a Nexus outage and still serves cold public artifact
     const fetchImpl = globalThis.fetch;
     globalThis.fetch = (input, options) => {
       const url = new URL(input);
+      if (url.pathname === "/repository/npm-group/@theme-tools%2faccess-fixture") {
+        const response = new Response("fixture login contents", {
+          headers: { "content-type": "text/html" },
+        });
+        Object.defineProperties(response, {
+          redirected: { value: true },
+          url: { value: "https://test.cloudflareaccess.com/cdn-cgi/access/login/fixture" },
+        });
+        return Promise.resolve(response);
+      }
       if (url.origin === "https://registry.npmjs.org") {
         return fetchImpl(${JSON.stringify(nexus)} + "/public" + url.pathname, options);
       }
@@ -85,6 +95,12 @@ test("an npm cache survives a Nexus outage and still serves cold public artifact
     if (attempt === 49) assert.fail("Local proxy startup timed out");
     await setTimeout(100);
   }
+  const accessDenied = await fetch(proxy + "/repository/npm-group/@theme-tools%2faccess-fixture");
+  assert.equal(accessDenied.status, 502);
+  const accessError = await accessDenied.text();
+  assert.match(accessError, /Private npm registry authentication required/);
+  assert.doesNotMatch(accessError, /fixture login contents|cloudflareaccess/);
+
   const startupDigest = createHash("sha256").update(source).digest("hex");
   const replacementPath = join(cache, "replacement.ts");
   const replacement = Buffer.concat([source, Buffer.from("\n// Isolated replacement fixture\n")]);
