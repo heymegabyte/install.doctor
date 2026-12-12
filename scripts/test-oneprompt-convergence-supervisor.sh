@@ -1,8 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; TOOL="$ROOT/home/dot_local/bin/executable_oneprompt-convergence-supervisor"
+bash "$ROOT/scripts/verify-oneprompt-supervisor-fixture.sh"
+if [ -z "${ONEPROMPT_TEST_REPO:-}" ]; then
+  printf '%s\n' 'UNVERIFIED private macOS integration fixture. Supply ONEPROMPT_TEST_REPO to run it.'
+  exit 0
+fi
+if [ "$(uname -s)" != Darwin ]; then
+  printf '%s\n' 'The supplied private integration fixture requires macOS launchd tools.' >&2
+  exit 1
+fi
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-HOME_DIR="$TMP/home"; BIN_DIR="$TMP/bin"; REPO="${ONEPROMPT_TEST_REPO:-/Users/Apple/emdash/repositories/oneprompt.site-2}"; CALLS="$TMP/calls"; MANAGER_STATE="$TMP/manager-state"
+HOME_DIR="$TMP/home"; BIN_DIR="$TMP/bin"; REPO="$(cd "$ONEPROMPT_TEST_REPO" && pwd -P)"; CALLS="$TMP/calls"; MANAGER_STATE="$TMP/manager-state"
 NODE_DIR="$(dirname "$(command -v node)")"
 mkdir -p "$HOME_DIR" "$BIN_DIR"; chmod +x "$TOOL"
 MACHINE="$REPO/scripts/convergence-machine.mjs"
