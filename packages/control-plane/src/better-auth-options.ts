@@ -1,3 +1,4 @@
+import type { DatabaseSync } from 'node:sqlite';
 import { passkey } from '@better-auth/passkey';
 import type { BetterAuthOptions } from 'better-auth';
 
@@ -19,7 +20,7 @@ type BetterAuthOriginPolicy = {
  * Production and migration-parity tests must construct auth from this factory.
  */
 export function createBetterAuthOptions(
-  database: BetterAuthOptions["database"],
+  database: D1Database | DatabaseSync | undefined,
   secrets: BetterAuthSecrets,
   originPolicy: BetterAuthOriginPolicy,
 ) {
