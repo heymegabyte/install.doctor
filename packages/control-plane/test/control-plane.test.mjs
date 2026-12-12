@@ -2287,6 +2287,39 @@ void test('Control Plane Phase 2: Fleet Drift Radar, Cryptographic Execution Rec
   assert.equal(semJson.matches[0]?.name, 'ripgrep');
 });
 
+void test('Stateless blueprint HTTP routes round-trip the canonical Markdown and digest', async () => {
+  const app = await loadWorkerApp();
+  /** @type {unknown} */
+  const blueprint = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../aid-core/test/fixtures/environment-v1.json'), 'utf8'));
+  const json = JSON.stringify(blueprint);
+  /** @param {string} action @param {string} body @param {string} [contentType] */
+  function request(action, body, contentType = 'application/json') {
+    return app.fetch(new Request(`https://app.install.doctor/api/environment/${action}`, {
+      method: 'POST', headers: { 'content-type': contentType }, body,
+    }), TEST_ENV);
+  }
+
+  const valid = await request('validate', json);
+  assert.equal(valid.status, 200);
+  const digest = await blueprintDigest(blueprint);
+  assert.deepEqual(await valid.json(), { valid: true, revision: 'migration-source', digest });
+
+  const exported = await request('export', json);
+  assert.equal(exported.status, 200);
+  assert.equal(exported.headers.get('content-type'), 'text/markdown; charset=utf-8');
+  const imported = await request('import', await exported.text(), 'text/markdown');
+  assert.equal(imported.status, 200);
+  assert.deepEqual(await imported.json(), { blueprint, digest });
+
+  const diff = await request('diff', JSON.stringify({ from: blueprint, to: blueprint }));
+  assert.equal(diff.status, 200);
+  assert.deepEqual(await diff.json(), { changed: false, fromDigest: digest, toDigest: digest, changes: [] });
+
+  const malformed = await request('diff', 'null');
+  assert.equal(malformed.status, 400);
+  assert.equal(typeof errorResponse.parse(await malformed.json()).error, 'string');
+});
+
 void test('Control Plane security: desired-state metadata is authenticated and requests are bounded/correlated', async () => {
   const app = await loadWorkerApp();
 

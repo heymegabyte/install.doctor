@@ -38,3 +38,10 @@ The Control Plane SHALL apply the shared strict source lint profile to the immut
 #### Scenario: A release route is defined
 - **WHEN** the Worker mounts the release artifact and evidence routes
 - **THEN** check their source with strict lint and verify the existing HTTP contracts through the normal Worker entrypoint
+
+### Requirement: Check stateless blueprint routes
+The Control Plane SHALL apply strict source lint to the blueprint validation, export, import and diff routes.
+
+#### Scenario: Round-trip a valid blueprint through the Worker
+- **WHEN** a caller exports and imports a valid blueprint
+- **THEN** preserve the canonical data, digest and existing HTTP route contract
