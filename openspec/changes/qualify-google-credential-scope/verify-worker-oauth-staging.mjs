@@ -66,9 +66,15 @@ assert.deepEqual(await stageWorkerOAuthSecrets(plan, { token, transport: dryRun.
   state: "preflight_passed", activeVersion: plan.activeVersion,
 });
 assert.deepEqual(dryRun.calls, ["GET", "GET", "GET"]);
+const { approvalId: _approvalId, ...draftPlan } = plan;
+const draft = fixture();
+assert.equal((await stageWorkerOAuthSecrets(draftPlan, { token, transport: draft.transport })).state, "preflight_passed");
+const unstaged = fixture();
+assert.equal((await stageWorkerOAuthSecrets(draftPlan, { token, secrets, apply: true, transport: unstaged.transport })).state, "approval_reference_required");
+assert.deepEqual(unstaged.calls, []);
 const stage = fixture({ loseResponse: true });
 const options = { token, secrets, apply: true, transport: stage.transport };
-assert.deepEqual(await stageWorkerOAuthSecrets(plan, options), { state: "reconcile_before_retry" });
+assert.deepEqual(await stageWorkerOAuthSecrets(plan, options), { state: "reconcile_before_retry", phase: "stage_version", httpStatus: undefined });
 assert.deepEqual(await stageWorkerOAuthSecrets(plan, options), { state: "staged", version: nextId, deployment: "unchanged" });
 assert.equal(stage.calls.filter(method => method === "PATCH").length, 1);
 for (const flags of [{ wrongDb: true }, { authOn: true }]) {
@@ -80,6 +86,9 @@ const concurrent = fixture({ concurrentVersion: true });
 assert.equal((await stageWorkerOAuthSecrets(plan, { ...options, transport: concurrent.transport })).state, "reconcile_before_retry");
 assert.equal((await stageWorkerOAuthSecrets(plan, { ...options, transport: concurrent.transport })).state, "latest_version_mismatch");
 assert.equal(concurrent.calls.filter(method => method === "PATCH").length, 1);
+const denied = await stageWorkerOAuthSecrets(draftPlan, { token, transport: async () =>
+  Response.json({ message: "synthetic provider detail" }, { status: 403 }) });
+assert.deepEqual(denied, { state: "provider_unverified", phase: "active_deployment", httpStatus: 403 });
 const badScope = fixture();
 assert.equal((await stageWorkerOAuthSecrets({ ...plan, callbacks: { ...plan.callbacks, google: "https://other.example/api/auth/callback/google" } },
   { ...options, transport: badScope.transport })).state, "configuration_unverified");

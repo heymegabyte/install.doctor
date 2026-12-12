@@ -46,10 +46,11 @@ own evidence.
 
 Run `node scripts/stage-worker-oauth-secrets.mjs reviewed-plan.json`
 to verify the Cloudflare scope without writing. The reviewed plan
-contains accountId, worker, origin, approvalId, activeVersion,
-authDatabaseId and the Google and GitHub callback URLs. Use a scoped
-CLOUDFLARE_API_TOKEN from the approved broker. The plan carries
-identifiers only and refers to a separately confirmed approval.
+contains accountId, worker, origin, activeVersion, authDatabaseId
+and the Google and GitHub callback URLs. Use a scoped
+CLOUDFLARE_API_TOKEN from the approved broker. Add approvalId only
+after approval is confirmed. A read-only draft can omit it.
+The plan carries identifiers only.
 
 Once approved, invoke the same command with `--stage` and stream a
 JSON object from the broker on standard input containing exactly

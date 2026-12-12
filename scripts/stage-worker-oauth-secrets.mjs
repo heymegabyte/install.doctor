@@ -10,7 +10,8 @@ function validPlan(plan) {
     const origin = new URL(plan.origin);
     return origin.protocol === "https:" && plan.origin === origin.origin &&
       /^[0-9a-f]{32}$/.test(plan.accountId) && /^[a-z0-9][a-z0-9-]{0,62}$/.test(plan.worker) &&
-      [plan.approvalId, plan.activeVersion, plan.authDatabaseId].every(value => typeof value === "string" && uuid.test(value)) &&
+      [plan.activeVersion, plan.authDatabaseId].every(value => typeof value === "string" && uuid.test(value)) &&
+      (plan.approvalId === undefined || typeof plan.approvalId === "string" && uuid.test(plan.approvalId)) &&
       ["google", "github"].every(provider =>
         plan.callbacks?.[provider] === origin.origin + "/api/auth/callback/" + provider);
   } catch {
@@ -20,6 +21,7 @@ function validPlan(plan) {
 
 export async function stageWorkerOAuthSecrets(plan, { token, secrets, apply = false, transport = fetch } = {}) {
   if (!validPlan(plan) || typeof token !== "string" || !token || /\s/.test(token)) return { state: "configuration_unverified" };
+  if (apply && !plan.approvalId) return { state: "approval_reference_required" };
   if (apply && (Object.keys(secrets ?? {}).length !== keys.length ||
       keys.some(key => typeof secrets[key] !== "string" || !secrets[key].trim()) ||
       secrets.BETTER_AUTH_SECRET.length < 32)) return { state: "credential_input_invalid" };
@@ -28,9 +30,14 @@ export async function stageWorkerOAuthSecrets(plan, { token, secrets, apply = fa
   const versions = `${prefix}/workers/${plan.worker}/versions`;
   const latestPath = `${versions}/latest`;
   const deploymentsPath = `${prefix}/scripts/${plan.worker}/deployments`;
-  const tag = `oauth-stage-${plan.approvalId}`;
+  const tag = plan.approvalId ? `oauth-stage-${plan.approvalId}` : null;
 
+  let phase;
+  let httpStatus;
   async function request(path, method = "GET", body) {
+    phase = path === deploymentsPath ? "active_deployment" :
+      path === latestPath ? (method === "PATCH" ? "stage_version" : "latest_version") : "active_version";
+    httpStatus = undefined;
     const response = await transport(api + path, {
       method,
       redirect: "error",
@@ -40,6 +47,7 @@ export async function stageWorkerOAuthSecrets(plan, { token, secrets, apply = fa
       signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) {
+      httpStatus = response.status;
       await response.body?.cancel();
       throw new Error("Cloudflare operation failed");
     }
@@ -66,7 +74,7 @@ export async function stageWorkerOAuthSecrets(plan, { token, secrets, apply = fa
   }
 
   async function staged(base, version) {
-    if (!scoped(version) || !uuid.test(version.id) || version.id === base.id || version.number !== base.number + 1 ||
+    if (!tag || !scoped(version) || !uuid.test(version.id) || version.id === base.id || version.number !== base.number + 1 ||
         version.annotations?.["workers/tag"] !== tag ||
         keys.some(key => version.env[key]?.type !== "secret_text") || !await activeMatches()) return null;
     return { state: "staged", version: version.id, deployment: "unchanged" };
@@ -90,7 +98,7 @@ export async function stageWorkerOAuthSecrets(plan, { token, secrets, apply = fa
     if (readback.id !== result.id) return { state: "reconcile_before_retry" };
     return await staged(base, readback) ?? { state: "reconcile_before_retry" };
   } catch {
-    return { state: attempted ? "reconcile_before_retry" : "provider_unverified" };
+    return { state: attempted ? "reconcile_before_retry" : "provider_unverified", phase, httpStatus };
   }
 }
 
