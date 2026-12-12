@@ -176,7 +176,7 @@ if [ -f "$EXPORTS" ]; then
   [ -z "$exmiss" ] && pass "cron-sourced exports.sh has no source-shell-killing top-level construct (no exit/set -e/set -u — the Monday cron's sourced dep is safe)" || fail "exports.sh has a cron-shell-HOSTILE top-level construct ($exmiss) — sourcing it would kill/abort the Monday-02:00 update job + every other cron that sources it"
   if command -v chezmoi >/dev/null 2>&1; then
     _exr="$(mktemp)"
-    if chezmoi --config "$ROOT/scripts/fixtures/chezmoi-unprovisioned.toml" -S "$ROOT/home" execute-template < "$EXPORTS" > "$_exr" 2>/dev/null && bash -n "$_exr" 2>/dev/null; then
+    if bash "$ROOT/scripts/render-chezmoi-fixture.sh" < "$EXPORTS" > "$_exr" 2>/dev/null && bash -n "$_exr" 2>/dev/null; then
       pass "exports.sh.tmpl renders (chezmoi) + the result parses (bash -n) — crons can source it cleanly"
     else
       fail "exports.sh.tmpl fails to render or parse — a broken exports.sh breaks EVERY cron that sources it"

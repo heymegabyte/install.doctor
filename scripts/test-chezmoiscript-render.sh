@@ -96,7 +96,7 @@ renderOne() {
   local f="$1" out err
   out="$(mktemp)"
   err="$(mktemp)"
-  if ! chezmoi -S "$ROOT/home" execute-template <"$f" >"$out" 2>"$err"; then
+  if ! bash "$ROOT/scripts/render-chezmoi-fixture.sh" <"$f" >"$out" 2>"$err"; then
     command rm -f "$out" "$err"
     return 1
   fi

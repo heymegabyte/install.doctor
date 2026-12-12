@@ -78,7 +78,7 @@ if command -v chezmoi &>/dev/null; then
     case "$rel" in
       scripts/*) continue ;;  # gomplate templates, not chezmoi
     esac
-    if PATH="$CHEZMOI_TEMPLATE_PATH" timeout 5 chezmoi -S "$REPO_ROOT/home" execute-template < "$f" > /dev/null 2>&1; then
+    if PATH="$CHEZMOI_TEMPLATE_PATH" timeout 5 bash "$REPO_ROOT/scripts/render-chezmoi-fixture.sh" < "$f" > /dev/null 2>&1; then
       rc=0
     else
       rc=$?

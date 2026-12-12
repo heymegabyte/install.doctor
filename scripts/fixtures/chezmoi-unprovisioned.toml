@@ -4,10 +4,67 @@ home = "/nonexistent/install-doctor-test-home"
 headless = true
 qubes = false
 wazuhManager = false
+homeParentFolder = "/nonexistent"
+domain = "example.invalid"
+hostname = "fixture"
+noReplyEmail = "noreply@example.invalid"
+restricted = false
+work = false
+softwareGroup = "minimal"
 
 [data.host.distro]
 family = "debian"
 id = "ubuntu"
 
+[data.host.vpn]
+excludedSubnets = []
+
+[data.host.cloudflare]
+teamsOrg = "fixture"
+
+[data.host.samba]
+netbiosName = "fixture"
+workgroup = "WORKGROUP"
+
+[data.host.smtp]
+from = "noreply@example.invalid"
+host = "smtp.example.invalid"
+port = 587
+user = "fixture"
+
+[data.host.ssh]
+allowTCPForwarding = false
+allowUsers = []
+port = 22
+
 [data.user]
 defaultBrowser = "firefox"
+defaultBrowserDarwin = "Safari"
+timezone = "UTC"
+locale = "en_US.UTF-8"
+email = "fixture@example.invalid"
+domain = "example.invalid"
+name = "Fixture User"
+username = "fixture"
+weatherZipCode = "00000"
+gitomatic = false
+
+[data.user.gpg]
+id = ""
+
+[data.user.cloudflare]
+username = "fixture"
+r2 = "fixture-account"
+
+[data.user.gcloud]
+coreProject = "fixture"
+email = "fixture@example.invalid"
+
+[data.user.github]
+username = "fixture"
+
+[data.user.gmail]
+username = "fixture"
+
+[data.user.snapcraft]
+username = "fixture"
