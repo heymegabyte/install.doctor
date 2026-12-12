@@ -1,0 +1,73 @@
+{
+  "sourceRevision": "daaf1a2ee0aa419e6e4741fc62e28a57b542e86b",
+  "sourceSitemap": "https://install.doctor/docs/sitemap.xml",
+  "observedProductionRoutes": 82,
+  "builtSitemapRoutes": 367,
+  "dispositions": [
+    {
+      "path": "/docs/PROMPT",
+      "productionStatus": 200,
+      "proposal": {
+        "status": 301,
+        "target": "/docs/prompt",
+        "reason": "The current build publishes the existing PROMPT.md content under its lowercase canonical URL."
+      }
+    },
+    {
+      "path": "/docs/integrations/tailscale",
+      "productionStatus": 200,
+      "proposal": {
+        "status": 410,
+        "reason": "The November 2 fleet installer audit records retirement of the Tailscale recipes and automation."
+      }
+    },
+    {
+      "path": "/docs/scripts/after/run_after_15-chezmoi-system.sh.tmpl",
+      "productionStatus": 200,
+      "proposal": {
+        "status": 410,
+        "reason": "The exact hook is absent from the current source; a general provisioning guide would not be an equivalent replacement."
+      }
+    },
+    {
+      "path": "/docs/scripts/after/run_onchange_after_14-gcloud.sh.tmpl",
+      "productionStatus": 200,
+      "proposal": {
+        "status": 410,
+        "reason": "The exact hook is absent from the current source; a general provisioning guide would not be an equivalent replacement."
+      }
+    },
+    {
+      "path": "/docs/scripts/after/run_onchange_after_80-bash-completions.sh.tmpl",
+      "productionStatus": 200,
+      "proposal": {
+        "status": 410,
+        "reason": "The exact hook is absent from the current source; a general provisioning guide would not be an equivalent replacement."
+      }
+    },
+    {
+      "path": "/docs/scripts/after/run_onchange_after_81-k8s-digitalocean.sh.tmpl",
+      "productionStatus": 200,
+      "proposal": {
+        "status": 410,
+        "reason": "The exact hook is absent from the current source; a general provisioning guide would not be an equivalent replacement."
+      }
+    },
+    {
+      "path": "/docs/scripts/after/run_onchange_after_82-kasm-workspaces.sh.tmpl",
+      "productionStatus": 200,
+      "proposal": {
+        "status": 410,
+        "reason": "The exact hook is absent from the current source; a general provisioning guide would not be an equivalent replacement."
+      }
+    },
+    {
+      "path": "/docs/scripts/after/run_onchange_after_99-restart-gnome.sh.tmpl",
+      "productionStatus": 200,
+      "proposal": {
+        "status": 410,
+        "reason": "The exact hook is absent from the current source; a general provisioning guide would not be an equivalent replacement."
+      }
+    }
+  ]
+}
