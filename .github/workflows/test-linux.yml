@@ -89,7 +89,8 @@ jobs:
       - name: Verify repository structural contracts
         run: |
           bash scripts/install-alloy-test-binary.sh "$RUNNER_TEMP/alloy-test"
-          ALLOY_BINARY="$RUNNER_TEMP/alloy-test" bash scripts/test-all.sh
+          bash scripts/install-structural-test-tools.sh "$RUNNER_TEMP/structural-test-bin"
+          PATH="$RUNNER_TEMP/structural-test-bin:$PATH" ALLOY_BINARY="$RUNNER_TEMP/alloy-test" bash scripts/test-all.sh
 
       - name: Audit deprecated packages
         run: bash scripts/audit-deprecated.sh

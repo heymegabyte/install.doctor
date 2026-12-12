@@ -25,7 +25,7 @@ if (createHash('sha256').update(bytes).digest('hex') !== '582c64e809d5b3ef9bd0c4
 await writeFile(process.argv[2], bytes, { flag: 'wx' });
 NODE
 npx --yes ajv-cli@5.0.0 validate --spec=draft2020 -s "$TMP/schema.json" -d "$TMP/release.spdx.json"
-uvx --no-config --default-index https://pypi.org/simple --from spdx3-validate \
+uvx --no-config --default-index https://pypi.org/simple --from spdx3-validate==0.0.7 \
   spdx3-validate --quiet --spdx-version 3.0.1 --json "$TMP/release.spdx.json"
 
 cp "$TMP/release.exploitability.json" "$TMP/tampered.json"
