@@ -1,7 +1,6 @@
-import { createHash } from 'node:crypto';
 import { chmod, copyFile, link, lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { fetchImmutableDesktopPackage } from './immutable-artifact.js';
+import { fetchImmutableDesktopPackage, hashFileFromStart } from './immutable-artifact.js';
 import { selectVelornDesktopRelease } from './velorn-release.js';
 
 function missing(error: unknown): boolean {
@@ -40,9 +39,7 @@ async function verifyImage(path: string, size: number, digest: string): Promise<
     if (current.ino !== metadata.ino || current.dev !== metadata.dev || current.size !== size) {
       throw new Error('Velorn AppImage changed during inspection');
     }
-    const hash = createHash('sha256');
-    for await (const chunk of fd.createReadStream({ start: 0, autoClose: false })) hash.update(chunk);
-    if (hash.digest('hex') !== digest) throw new Error('Installed Velorn AppImage digest mismatch');
+    if (await hashFileFromStart(fd) !== digest) throw new Error('Installed Velorn AppImage digest mismatch');
   } finally {
     await fd.close();
   }

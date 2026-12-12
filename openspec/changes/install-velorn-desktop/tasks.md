@@ -9,3 +9,5 @@
 - [ ] Verify native desktop launch.
 - [x] Document the supported ComfyUI handoff.
 - [ ] Qualify both macOS architectures and Linux x64 in disposable desktop environments.
+
+- [x] Reverify type-safe artifact hashing against the Installer Engine gate and an isolated digest-pinned AppImage activation fixture. The fixture did not launch the application.

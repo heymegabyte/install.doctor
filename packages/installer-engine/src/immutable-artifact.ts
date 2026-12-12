@@ -38,10 +38,12 @@ type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 const redirectStatuses = new Set([301, 302, 303, 307, 308]);
 const redirectOrigins = new Set(['https://github.com', 'https://release-assets.githubusercontent.com', 'https://objects.githubusercontent.com']);
 
-async function hashFile(handle: FileHandle): Promise<string> {
+export async function hashFileFromStart(handle: FileHandle): Promise<string> {
   const hash = createHash('sha256');
-  for await (const chunk of handle.createReadStream({ autoClose: false })) {
-    hash.update(chunk);
+  for await (const chunk of handle.createReadStream({ start: 0, autoClose: false })) {
+    const bytes: unknown = chunk;
+    if (!Buffer.isBuffer(bytes)) throw new ImmutableArtifactError('artifact read stream did not return bytes');
+    hash.update(bytes);
   }
   return hash.digest('hex');
 }
@@ -86,7 +88,7 @@ async function recoverInterruptedPublication(
   try {
     const current = await handle.stat();
     if (current.dev !== candidate.dev || current.ino !== candidate.ino || current.nlink !== candidate.nlink
-      || await hashFile(handle) !== expected.sha256) return;
+      || await hashFileFromStart(handle) !== expected.sha256) return;
   } finally { await handle.close(); }
   const publicationName = new RegExp(`^\\.${expected.sha256}\\.[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.tmp$`);
   let removed = false;
@@ -130,7 +132,7 @@ async function inspectCandidate(path: string, expected: ImmutableArtifactDescrip
     if (current.dev !== metadata.dev || current.ino !== metadata.ino || current.size !== metadata.size) {
       throw new ImmutableArtifactError('cached artifact changed during inspection');
     }
-    if (await hashFile(handle) !== expected.sha256) throw new ImmutableArtifactError('cached artifact digest mismatch');
+    if (await hashFileFromStart(handle) !== expected.sha256) throw new ImmutableArtifactError('cached artifact digest mismatch');
   } finally { await handle.close(); }
   return 'valid';
 }
