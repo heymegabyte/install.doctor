@@ -1,0 +1,3 @@
+- [x] Confirm the Homebrew version and its path contract.
+- [x] Correct shell and post-install handling while preserving existing history.
+- [x] Verify default, configured, and external XDG paths with synthetic homes.

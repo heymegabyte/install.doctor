@@ -15,7 +15,22 @@ command -v hishtory >/dev/null 2>&1 || { log info 'hiSHtory is not available in 
 # value retrieved from Infisical that way exposes it to process inspection and
 # audit tooling. Do not automate enrollment until upstream provides a supported
 # stdin, inherited-descriptor, or equivalent non-argv secret interface.
-if [ ! -f "$HOME/.hishtory/hishtory.db" ] && [ ! -f "$HOME/.hishtory/.hishtory.db" ]; then
+history_dir="$HOME/.hishtory"
+case "${HISHTORY_PATH:-}" in
+  /*)
+    log warn 'HISHTORY_PATH must be relative to HOME'
+    exit 20
+    ;;
+  ?*) history_dir="$HOME/$HISHTORY_PATH" ;;
+  *)
+    if [ ! -f "$history_dir/.hishtory.db" ] && [ ! -f "$history_dir/hishtory.db" ]; then
+      case "${XDG_CONFIG_HOME:-$HOME/.config}" in
+        "$HOME"/*) history_dir="${XDG_CONFIG_HOME:-$HOME/.config}/hishtory" ;;
+      esac
+    fi
+    ;;
+esac
+if [ ! -f "$history_dir/hishtory.db" ] && [ ! -f "$history_dir/.hishtory.db" ]; then
   log warn 'hiSHtory is installed but not initialized; secure automated sync enrollment is unavailable because upstream accepts the key only as an argument'
   exit 20
 fi

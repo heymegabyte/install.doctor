@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HOOK="$ROOT/home/dot_local/bin/post-installx/executable_post-hishtory.sh"
 TMP="$(mktemp -d)"
+unset HISHTORY_PATH XDG_CONFIG_HOME
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin" "$TMP/home/.hishtory"
 
@@ -37,3 +38,21 @@ test ! -e "$TMP/secret-read"
 
 ! rg -q '\$\(get-secret|HISHTORY_SECRET|^[[:space:]]*hishtory init' "$HOOK"
 printf '%s\n' 'hishtory-secret-boundary: 7 passed, 0 failed'
+
+# Configured history is detected without running hiSHtory or reading secrets.
+mkdir -p "$TMP/home/.config/hishtory"
+: > "$TMP/home/.config/hishtory/.hishtory.db"
+HOME="$TMP/home" HISHTORY_PATH=.config/hishtory PATH="$TMP/bin:/usr/bin:/bin" \
+  HISHTORY_EXECUTED="$TMP/executed" SECRET_READ="$TMP/secret-read" bash "$HOOK"
+test ! -e "$TMP/executed"
+test ! -e "$TMP/secret-read"
+
+# Isolate the profile segment so the fixture uses no unrelated shell setup.
+sed -n '/^# hiSHtory resolves HISHTORY_PATH/,/^export HSTR_CONFIG/{ /^export HSTR_CONFIG/d; p; }' \
+  "$ROOT/home/dot_config/shell/exports.sh.tmpl" > "$TMP/path.sh"
+mkdir -p "$TMP/fresh"
+HOME="$TMP/fresh" bash -c '. "$1"; test "$HISHTORY_PATH" = .config/hishtory' sh "$TMP/path.sh"
+HOME="$TMP/fresh" HISHTORY_PATH="$TMP/fresh/custom" bash -c '. "$1"; test "$HISHTORY_PATH" = custom' sh "$TMP/path.sh"
+HOME="$TMP/home" bash -c '. "$1"; test -z "${HISHTORY_PATH:-}"' sh "$TMP/path.sh"
+HOME="$TMP/fresh" XDG_CONFIG_HOME="$TMP/external" bash -c '. "$1"; test -z "${HISHTORY_PATH:-}"' sh "$TMP/path.sh"
+printf '%s\n' 'PASS hiSHtory relative, configured, legacy, and external-XDG paths'

@@ -258,7 +258,18 @@ export GRADLE_USER_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/gradle"
 export CONFIG_FILE=${XDG_CONFIG_HOME:-$HOME/.config}/gitlab-runner/config.toml
 
 ### Hishtory
-export HISHTORY_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/hishtory"
+# hiSHtory resolves HISHTORY_PATH relative to HOME and rejects absolute paths.
+case "${HISHTORY_PATH:-}" in
+  "$HOME"/*) export HISHTORY_PATH="${HISHTORY_PATH#"$HOME"/}" ;;
+  /*) unset HISHTORY_PATH ;;
+esac
+if [ -z "${HISHTORY_PATH:-}" ] && [ ! -f "$HOME/.hishtory/.hishtory.db" ] && [ ! -f "$HOME/.hishtory/hishtory.db" ]; then
+  hishtory_config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+  case "$hishtory_config_home" in
+    "$HOME"/*) export HISHTORY_PATH="${hishtory_config_home#"$HOME"/}/hishtory" ;;
+  esac
+  unset hishtory_config_home
+fi
 export HSTR_CONFIG=hicolor
 export HSTR_TIOCSTI=y
 
