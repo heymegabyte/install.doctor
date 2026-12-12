@@ -108,7 +108,9 @@ jobs:
           bash scripts/test-detect-os.sh
 
       - name: Run full test suite at CI parity (blocking)
-        run: bash scripts/test-all.sh
+        run: |
+          bash scripts/install-alloy-test-binary.sh "$RUNNER_TEMP/alloy-test"
+          ALLOY_BINARY="$RUNNER_TEMP/alloy-test" bash scripts/test-all.sh
 
       - name: "Best-effort checked-out platform admission — macOS ${{ matrix.osMajor }} ${{ matrix.architecture }} (not signed lifecycle proof)"
         env:
