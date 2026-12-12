@@ -1,0 +1,13 @@
+# Deterministic data for template verification without an installed host profile.
+[data.host]
+home = "/nonexistent/install-doctor-test-home"
+headless = true
+qubes = false
+wazuhManager = false
+
+[data.host.distro]
+family = "debian"
+id = "ubuntu"
+
+[data.user]
+defaultBrowser = "firefox"
