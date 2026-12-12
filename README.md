@@ -197,6 +197,21 @@ explicitly unsupported until each matrix remediation is satisfied. Reset a
 broken chezmoi state with `rm -rf ~/.config/chezmoi ~/.cache/chezmoi` then re-run the bootstrap. See
 the project CLAUDE.md for the full fleet/roles model.
 
+### GlusterFS peer enrollment
+
+On a Linux storage node using the legacy Chezmoi post-install path, install
+`glusterfs-server` and `dig`, start `glusterd`, and set
+`INSTALL_DOCTOR_GLUSTER_JOIN=1` and `PUBLIC_SERVICES_DOMAIN` in the Chezmoi
+process environment. Publish SRV records at
+`_glusterfs._tcp.<PUBLIC_SERVICES_DOMAIN>` for trusted seed hostnames reachable
+over your private network on TCP port 24007. Run Chezmoi as root or with
+non-interactive sudo access for the Gluster CLI.
+
+The hook tries eligible seeds in priority order until a peer connects. A
+negative DNS answer leaves a standalone seed in place, and a host with existing
+pool membership skips enrollment. The engine-owned provisioning path requires a
+selected installer effect for membership changes.
+
 ## Repository layout
 
 | Path | What |

@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Join a GlusterFS trusted storage pool on an opted-in Linux host after software installation.
+# Set INSTALL_DOCTOR_GLUSTER_JOIN=1 and PUBLIC_SERVICES_DOMAIN to query
+# _glusterfs._tcp.<domain>. Publish only trusted storage nodes on port 24007.
+set -euo pipefail
+
+if [[ "${INSTALL_DOCTOR_ENGINE_OWNS_POST_INSTALL:-0}" == 1 ||
+      "${INSTALL_DOCTOR_GLUSTER_JOIN:-0}" != 1 || "$(uname -s)" != Linux ]] ||
+   ! command -v gluster >/dev/null; then
+  exit 0
+fi
+
+fail() {
+  printf 'GlusterFS peer join: %s\n' "$*" >&2
+  exit 1
+}
+
+validHostname() {
+  local label
+  local -a labels
+  [[ ${#1} -le 253 && "$1" =~ ^[a-zA-Z0-9.-]+$ && "$1" != *..* && "$1" != .* && "$1" != *. ]] || return 1
+  IFS=. read -r -a labels <<<"$1"
+  [[ ${#labels[@]} -gt 0 ]] || return 1
+  for label in "${labels[@]}"; do
+    [[ "$label" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] || return 1
+  done
+}
+
+export LC_ALL=C
+glusterCommand=(gluster)
+if (( EUID != 0 )); then
+  glusterCommand=(sudo -n gluster)
+fi
+
+poolList() {
+  "${glusterCommand[@]}" pool list
+}
+
+poolHasRemotePeer() {
+  awk -v connectedOnly="$1" '
+    NR > 1 && NF >= 3 && tolower($2) != "localhost" &&
+    (!connectedOnly || $3 == "Connected") { found = 1 }
+    END { exit !found }'
+}
+
+pool="$(poolList)" || fail 'Cannot read the local trusted storage pool.'
+if poolHasRemotePeer 0 <<<"$pool"; then
+  exit 0
+fi
+
+domain="${PUBLIC_SERVICES_DOMAIN:-}"
+domain="${domain%.}"
+validHostname "$domain" || fail 'Set PUBLIC_SERVICES_DOMAIN to a valid DNS name.'
+command -v dig >/dev/null || fail 'Install dig to enable DNS SRV discovery.'
+
+record="_glusterfs._tcp.${domain}."
+answer="$(dig +tries=1 +time=3 +noall +comments +answer SRV "$record")" ||
+  fail "DNS lookup failed for $record."
+case "$answer" in
+  *'status: NXDOMAIN,'*) exit 0 ;;
+  *'status: NOERROR,'*) ;;
+  *) fail "DNS lookup returned an error for $record." ;;
+esac
+
+candidates="$(awk '$3 == "IN" && $4 == "SRV" && $5 ~ /^[0-9]+$/ && $7 == 24007 {
+  target = tolower($8)
+  sub(/\.$/, "", target)
+  if (target != "") print $5, target
+}' <<<"$answer" | LC_ALL=C sort -k1,1n -k2,2 | awk '!seen[$2]++ { print $2 }')"
+[[ -n "$candidates" ]] || exit 0
+
+localShort="$(hostname -s 2>/dev/null || true)"
+localFqdn="$(hostname -f 2>/dev/null || true)"
+read -r -a localAddresses <<<"$(hostname -I 2>/dev/null || true)"
+
+failed=0
+while IFS= read -r peer; do
+  validHostname "$peer" || continue
+  if [[ "$peer" == "${localShort,,}" || "$peer" == "${localFqdn,,}" ]]; then
+    continue
+  fi
+  if ! peerAddresses="$(getent ahosts "$peer" | awk '{ print $1 }')"; then
+    printf 'GlusterFS peer join: cannot resolve %s\n' "$peer" >&2
+    failed=1
+    continue
+  fi
+  for address in "${localAddresses[@]}"; do
+    if grep -Fxq -- "$address" <<<"$peerAddresses"; then
+      continue 2
+    fi
+  done
+
+  failed=1
+  if "${glusterCommand[@]}" peer probe "$peer" &&
+     pool="$(poolList)" &&
+     poolHasRemotePeer 1 <<<"$pool"; then
+    printf 'GlusterFS peer join: connected through %s\n' "$peer"
+    exit 0
+  fi
+done <<<"$candidates"
+
+if (( failed )); then
+  fail "Could not verify a connected peer from $record."
+fi
