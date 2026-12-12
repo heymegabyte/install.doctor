@@ -37,6 +37,7 @@ interface ProxyConfiguration {
   readonly metadataFreshTtlSeconds: number;
   readonly maxCacheBytes: number;
   readonly upstreamTimeoutMs: number;
+  readonly upstreamOriginOverrides: Readonly<Record<string, string>>;
 }
 
 interface CacheEntryMetadata {
@@ -144,6 +145,16 @@ function resolveConfiguration(): ProxyConfiguration {
   const upstreamTimeoutMs =
     Number.parseInt(process.env.MEGABYTE_LOCAL_PROXY_TIMEOUT_MS ?? "20000", 10) || 20_000;
 
+  let upstreamOriginOverrides: Record<string, string> = {};
+  try {
+    upstreamOriginOverrides = JSON.parse(process.env.MEGABYTE_UPSTREAM_ORIGIN_OVERRIDES ?? "{}") as Record<
+      string,
+      string
+    >;
+  } catch {
+    upstreamOriginOverrides = {};
+  }
+
   return {
     host,
     port,
@@ -155,6 +166,7 @@ function resolveConfiguration(): ProxyConfiguration {
     metadataFreshTtlSeconds,
     maxCacheBytes,
     upstreamTimeoutMs,
+    upstreamOriginOverrides,
   };
 }
 
@@ -373,9 +385,89 @@ function rewriteRegistryMetadata(
   return body;
 }
 
+// Cargo sparse crate-index paths use Cargo's prefix layout:
+//   1/{name}, 2/{name}, 3/{first}/{name}, {first-two}/{next-two}/{name}.
+// Returns the crate name from the final segment, or null when the request is not
+// a scoped sparse-index metadata path (config.json, crate downloads, other repos).
+function cargoSparseIndexCrateName(repositoryName: string, relativePath: string): string | null {
+  if (repositoryName !== "cargo-proxy") {
+    return null;
+  }
+  const cleanPath = relativePath.split("?", 1)[0] ?? "";
+  if (cleanPath === "config.json" || cleanPath.length === 0) {
+    return null;
+  }
+  const segments = cleanPath.split("/");
+  if (segments.some((segment) => segment.length === 0)) {
+    return null;
+  }
+  const crateName = segments[segments.length - 1] ?? "";
+  if (segments.length === 2) {
+    const prefix = segments[0] ?? "";
+    if ((prefix === "1" && crateName.length === 1) || (prefix === "2" && crateName.length === 2)) {
+      return crateName;
+    }
+    return null;
+  }
+  if (segments.length === 3) {
+    const first = segments[0] ?? "";
+    const second = segments[1] ?? "";
+    if (first === "3" && second.length === 1 && crateName.length === 3) {
+      return crateName;
+    }
+    if (first.length === 2 && second.length === 2 && crateName.length >= 4) {
+      return crateName;
+    }
+    return null;
+  }
+  return null;
+}
+
+function isValidCargoSparseIndexBody(body: Buffer, expectedCrateName: string): boolean {
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(body);
+  } catch {
+    return false;
+  }
+  const withoutFinalNewline = text.replace(/(?:\r?\n)+$/, "");
+  if (withoutFinalNewline.length === 0) {
+    return false;
+  }
+  const records = withoutFinalNewline.split(/\r?\n/);
+  for (const record of records) {
+    if (record.length === 0) {
+      return false;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(record);
+    } catch {
+      return false;
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return false;
+    }
+    const entry = parsed as Record<string, unknown>;
+    const name = entry.name;
+    const vers = entry.vers;
+    if (typeof name !== "string" || name.length === 0) {
+      return false;
+    }
+    if (typeof vers !== "string" || vers.length === 0) {
+      return false;
+    }
+    if (name.toLowerCase() !== expectedCrateName.toLowerCase()) {
+      return false;
+    }
+  }
+  return true;
+}
+
 async function fetchUpstreamArtifact(
   targetUrl: string,
   incomingHeaders: IncomingMessage["headers"],
+  stripConditionalValidators = false,
 ): Promise<RemoteFetchResult> {
   const headers: Record<string, string> = {
     "user-agent":
@@ -388,6 +480,10 @@ async function fetchUpstreamArtifact(
     if (typeof value === "string" && value.length > 0) {
       headers[headerName] = value;
     }
+  }
+  if (stripConditionalValidators) {
+    delete headers["if-none-match"];
+    delete headers["if-modified-since"];
   }
   const response = await fetch(targetUrl, {
     method: "GET",
@@ -643,6 +739,8 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
     return;
   }
 
+  const cargoSparseCrateName = cargoSparseIndexCrateName(repositoryName, relativePath);
+
   const acceptHeader = typeof req.headers.accept === "string" ? req.headers.accept : "";
   const acceptDiscriminator =
     repositoryName.includes("npm") || repositoryName.includes("pypi") ? acceptHeader : "";
@@ -650,10 +748,9 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
     /^(?:@|%40)theme(?:-tools|\.tools)(?:\/|%2f)/i.test(relativePath);
   const cacheKey = `${repositoryName}/${relativePath}|accept=${acceptDiscriminator}`;
   const immutable = isImmutableArtifact(repositoryName, relativePath);
-  const npmArchive = (repositoryName === "npm-group" || repositoryName === "npm-proxy") &&
-    (relativePath.split("?", 1)[0] ?? "").toLowerCase().endsWith(".tgz");
+  const npmRepository = repositoryName === "npm-group" || repositoryName === "npm-proxy";
   const hasInvalidArtifactType = (contentType: string | undefined) =>
-    npmArchive && contentType?.split(";", 1)[0]?.trim().toLowerCase() === "text/html";
+    npmRepository && contentType?.split(";", 1)[0]?.trim().toLowerCase() === "text/html";
   const { blobPath, headerPath } = resolveCachePaths(
     immutable ? CONFIG.blobsDir : CONFIG.metadataDir,
     cacheKey,
@@ -663,12 +760,15 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
     try {
       const metadata = JSON.parse(readFileSync(headerPath, "utf8")) as CacheEntryMetadata;
       if (hasInvalidArtifactType(metadata.content_type)) {
-        throw new Error("Cached npm archive has an HTML content type");
+        throw new Error("Cached npm response has an HTML content type");
       }
       const nowSeconds = Date.now() / 1000;
       if ((!nexusOnlyNpmScope || metadata.source === "MISS-VIA-NEXUS") &&
         (immutable || nowSeconds - metadata.ts < CONFIG.metadataFreshTtlSeconds)) {
         const cachedPayload = readFileSync(blobPath);
+        if (cargoSparseCrateName !== null && !isValidCargoSparseIndexBody(cachedPayload, cargoSparseCrateName)) {
+          throw new Error("Invalid cached Cargo sparse-index entry");
+        }
         if (immutable) {
           const nowDate = new Date();
           try {
@@ -701,7 +801,7 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
       targetUrl: `${CONFIG.nexusBaseUrl}/repository/${repositoryName}/${relativePath}`,
     });
   }
-  const upstreamOrigin = UPSTREAM_REGISTRY_ORIGINS[repositoryName];
+  const upstreamOrigin = CONFIG.upstreamOriginOverrides[repositoryName] ?? UPSTREAM_REGISTRY_ORIGINS[repositoryName];
   if (upstreamOrigin && !nexusOnlyNpmScope) {
     candidates.push({
       tag: "MISS-VIA-UPSTREAM",
@@ -711,12 +811,23 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
 
   let lastStatus = 502;
   let lastBody = Buffer.from("Bad Gateway\n", "utf8");
+  let lastMissingStatus: number | null = null;
+  let lastMissingBody = Buffer.alloc(0);
 
   for (const candidate of candidates) {
     try {
-      const remote = await fetchUpstreamArtifact(candidate.targetUrl, req.headers);
+      const remote = await fetchUpstreamArtifact(
+        candidate.targetUrl,
+        req.headers,
+        cargoSparseCrateName !== null,
+      );
       if (remote.status === 200 && hasInvalidArtifactType(remote.contentType)) continue;
       if (remote.status === 200) {
+        if (cargoSparseCrateName !== null && !isValidCargoSparseIndexBody(remote.body, cargoSparseCrateName)) {
+          lastStatus = 502;
+          lastBody = Buffer.from("Bad Gateway\n", "utf8");
+          continue;
+        }
         const rewrittenPayload = rewriteRegistryMetadata(
           repositoryName,
           relativePath,
@@ -741,6 +852,15 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
         sendBufferResponse(res, 200, remote.contentType, rewrittenPayload, candidate.tag, headOnly);
         return;
       }
+      if (cargoSparseCrateName !== null && remote.status === 304) {
+        lastStatus = 502;
+        lastBody = Buffer.from("Bad Gateway\n", "utf8");
+        continue;
+      }
+      if (cargoSparseCrateName !== null && (remote.status === 404 || remote.status === 410 || remote.status === 451)) {
+        lastMissingStatus = remote.status;
+        lastMissingBody = remote.body;
+      }
       lastStatus = remote.status;
       if (remote.body.byteLength > 0) {
         lastBody = remote.body;
@@ -750,16 +870,25 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
     }
   }
 
+  if (lastMissingStatus !== null) {
+    recordProxyOutcome("MISS-ERROR", repositoryName, 0);
+    sendBufferResponse(res, lastMissingStatus, "text/plain", lastMissingBody, "MISS-ERROR", headOnly);
+    return;
+  }
+
   if (existsSync(blobPath) && existsSync(headerPath)) {
     try {
       const metadata = JSON.parse(readFileSync(headerPath, "utf8")) as CacheEntryMetadata;
       if (hasInvalidArtifactType(metadata.content_type)) {
-        throw new Error("Cached npm archive has an HTML content type");
+        throw new Error("Cached npm response has an HTML content type");
       }
       if (nexusOnlyNpmScope && metadata.source !== "MISS-VIA-NEXUS") {
         throw new Error("First-party npm cache entry has no Nexus provenance");
       }
       const stalePayload = readFileSync(blobPath);
+      if (cargoSparseCrateName !== null && !isValidCargoSparseIndexBody(stalePayload, cargoSparseCrateName)) {
+        throw new Error("Invalid stale Cargo sparse-index entry");
+      }
       recordProxyOutcome("HIT-LOCAL-STALE", repositoryName, stalePayload.byteLength);
       sendBufferResponse(
         res,
