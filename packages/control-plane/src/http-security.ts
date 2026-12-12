@@ -87,7 +87,7 @@ export const requestSecurity: MiddlewareHandler = async (c, next) => {
 
   await next();
   c.res.headers.set('x-request-id', requestId);
-  c.res.headers.set('server-timing', `app;dur=${Math.max(0, Date.now() - startedAt)}`);
+  c.res.headers.set('server-timing', `app;dur=${Math.max(0, Date.now() - startedAt).toString()}`);
 
   console.log(
     JSON.stringify({

@@ -5,7 +5,7 @@ import { CurrentPlanAuthoritySchema, type CurrentPlanAuthority } from '../../ins
 
 const id = z.string().min(1).max(128).regex(/^[a-z0-9][a-z0-9._-]*$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const timestamp = z.string().datetime({ offset: true });
+const timestamp = z.iso.datetime({ offset: true });
 const operation = z.object({ taskId: id, operationId: id, phase: z.enum(['check', 'apply', 'verify']) }).strict();
 
 export const AuthoritativeBrokerDevice = z.object({
@@ -125,7 +125,7 @@ export function createAuthoritativeBrokerRunIntentAdapter(input: Readonly<{
   return Object.freeze({
     async reconstructRunIntent(rawRequest: BrokerRunIntentValue, rawPrincipal: BrokerDevicePrincipal) {
       const request = BrokerRunIntent.parse(rawRequest);
-      const principal = z.object({ deviceCredentialId: id, deviceFingerprint: digest, tenantId: id }).passthrough()
+      const principal = z.looseObject({ deviceCredentialId: id, deviceFingerprint: digest, tenantId: id })
         .parse(rawPrincipal);
       const device = AuthoritativeBrokerDevice.parse(await input.resolvers.device.resolve(principal.deviceCredentialId));
       if (device.deviceCredentialId !== principal.deviceCredentialId
@@ -170,7 +170,7 @@ export function createAuthoritativeBrokerRunIntentAdapter(input: Readonly<{
     async reconstructCurrentPlanAuthority(rawRequest: BrokerRunIntentValue): Promise<CurrentPlanAuthority> {
       const request = BrokerRunIntent.parse(rawRequest);
       const device = AuthoritativeBrokerDevice.parse(await input.resolvers.device.resolve(request.deviceCredentialId));
-      if (!device.active || device.deviceFingerprint !== request.deviceFingerprint
+      if (device.deviceFingerprint !== request.deviceFingerprint
         || device.tenantId !== request.tenantId || device.profileId !== request.profileId
         || device.profileRevisionDigest !== request.profileRevisionDigest) throw new Error('device authority drift');
       const profile = AuthoritativePublicProfile.parse(await input.resolvers.profile.resolve(request.profileId));

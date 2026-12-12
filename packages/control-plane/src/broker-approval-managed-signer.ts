@@ -32,7 +32,7 @@ export function createBrokerApprovalManagedSigner(input: {
         throw new Error('managed signer message is outside policy');
       }
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const timer = setTimeout(() => { controller.abort(); }, timeoutMs);
       let response: Response;
       try {
         response = await input.service.fetch('https://broker-approval-signer.internal/v1/sign', {

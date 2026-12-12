@@ -29,7 +29,7 @@ export const Env = z
     // Public, versioned profile records only. The response projector strips tenant identity and authority.
     DESKTOP_TOOLS_PUBLIC_PROFILES: z.unknown().optional(),
   })
-  .passthrough();
+  .loose();
 
 export type AidEnv = z.infer<typeof Env>;
 

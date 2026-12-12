@@ -10,7 +10,7 @@ import type { BrokerRunIntentValue } from './broker-run-intent-d1-store.ts';
 
 const id = z.string().min(1).max(128).regex(/^[a-z0-9][a-z0-9._-]*$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const timestamp = z.string().datetime({ offset: true });
+const timestamp = z.iso.datetime({ offset: true });
 
 export const BrokerExactPlanAuthorityRecord = z.object({
   schemaVersion: z.literal(1),

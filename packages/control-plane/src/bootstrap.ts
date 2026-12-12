@@ -3,8 +3,8 @@ import { releasePolicy, ReleaseProduct } from './release-policy.ts';
 
 const BootstrapReleaseConfig = z.strictObject({
   product: ReleaseProduct.default('legacy-install-doctor'),
-  manifestUrl: z.string().url(),
-  signatureUrl: z.string().url(),
+  manifestUrl: z.url(),
+  signatureUrl: z.url(),
   signerIdentity: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,127}$/),
   signerPublicKey: z.string().regex(/^ssh-ed25519 [A-Za-z0-9+/]+={0,3}(?: [^\r\n]{1,128})?$/),
   profile: z.strictObject({
@@ -56,7 +56,8 @@ export function renderBootstrap(configInput: unknown): string {
   const config = parseBootstrapReleaseConfig(configInput);
   const policy = releasePolicy(config.product);
   // The config parser requires /releases/<id>/manifest.
-  const expectedReleaseId = new URL(config.manifestUrl).pathname.split('/')[2]!;
+  const expectedReleaseId = new URL(config.manifestUrl).pathname.split('/')[2];
+  if (expectedReleaseId === undefined) throw new Error('Validated manifest URL has no release identifier');
   const literal = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
   return `#!/usr/bin/env bash
 # ${policy.origin}/start — signed release bootstrap

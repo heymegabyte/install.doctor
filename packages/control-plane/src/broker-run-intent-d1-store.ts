@@ -3,7 +3,7 @@ import { BrokerApprovalGrant } from './broker-approval-signer.ts';
 
 const id = z.string().min(1).max(128).regex(/^[a-z0-9][a-z0-9._-]*$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const timestamp = z.string().datetime({ offset: true });
+const timestamp = z.iso.datetime({ offset: true });
 const MAX_GRANT_LIFETIME_MS = 30 * 60 * 1000;
 const MAX_OWNER_REAUTH_AGE_MS = 5 * 60 * 1000;
 const MAX_DECISION_LIFETIME_MS = 10 * 60 * 1000;
@@ -286,7 +286,7 @@ export function createBrokerRunIntentD1Store(
       ).run();
       if (result.meta?.changes === 1) return true;
       const row = await db.prepare(LOAD_OWNER_DECISION_BY_ID).bind(value.ownerDecisionId)
-        .first<Record<string, unknown>>();
+        .first();
       const existing = row ? BrokerOwnerDecision.parse({
         schemaVersion: 1, ownerDecisionId: row.owner_decision_id,
         runIntentId: row.run_intent_id, authorizationId: row.authorization_id,

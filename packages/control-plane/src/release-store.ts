@@ -29,14 +29,12 @@ const ReleaseBucketSchema = z.custom<ReleaseBucket>(
   (value) => typeof value === 'object' && value !== null && 'get' in value && typeof value.get === 'function',
 );
 
-const ReleaseObjectBodySchema = z
-  .object({
-    body: z.custom<ReadableStream<Uint8Array>>(
-      (value) => typeof ReadableStream !== 'undefined' && value instanceof ReadableStream,
-    ),
-    size: z.number().int().nonnegative().optional(),
-  })
-  .passthrough();
+const ReleaseObjectBodySchema = z.looseObject({
+  body: z.custom<ReadableStream<Uint8Array>>(
+    (value) => typeof ReadableStream !== 'undefined' && value instanceof ReadableStream,
+  ),
+  size: z.number().int().nonnegative().optional(),
+});
 
 const CONTENT_TYPES: Record<z.infer<typeof ReleaseFileSchema>, string> = {
   manifest: 'application/vnd.install-doctor.release-manifest',

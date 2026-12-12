@@ -10,23 +10,23 @@ const Pointer = z.object({
   releaseId: Id,
   signerId: Id,
   manifestSha256: Sha256,
-  activatedAt: z.string().datetime({ offset: true }),
-  activationId: z.string().uuid(),
+  activatedAt: z.iso.datetime({ offset: true }),
+  activationId: z.uuid(),
   previous: z.object({
-    generation: z.number().int().positive(), activationId: z.string().uuid(), releaseId: Id,
+    generation: z.number().int().positive(), activationId: z.uuid(), releaseId: Id,
     manifestSha256: Sha256, etag: z.string().min(1),
   }).strict().nullable(),
-  rollbackOfActivationId: z.string().uuid().nullable(),
+  rollbackOfActivationId: z.uuid().nullable(),
 }).strict();
 
 type Bucket = { get(key: string): Promise<unknown> };
 const Bucket = z.custom<Bucket>((value) =>
   typeof value === 'object' && value !== null && 'get' in value && typeof value.get === 'function');
-const Stored = z.object({
+const Stored = z.looseObject({
   body: z.custom<ReadableStream<Uint8Array>>((value) =>
     typeof ReadableStream !== 'undefined' && value instanceof ReadableStream),
   size: z.number().int().nonnegative().max(64 * 1024).optional(),
-}).passthrough();
+});
 
 async function boundedBytes(value: unknown, limit: number): Promise<Uint8Array> {
   const stored = Stored.parse(value);
