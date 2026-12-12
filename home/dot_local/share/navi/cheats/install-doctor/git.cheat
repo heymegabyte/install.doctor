@@ -1,0 +1,10 @@
+% git
+
+# Displays the current status of a git repository
+git status
+
+# View all available remote for a git repository
+git remote --verbose
+
+# Displays formatted log of commits for a repo
+git log --all --decorate --oneline --graph

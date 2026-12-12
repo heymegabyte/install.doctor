@@ -1,0 +1,10 @@
+% docker
+
+# List the running containers
+docker ps
+
+# List the networks
+docker network ls
+
+# List all images that are locally stored with the Docker engine
+docker images
