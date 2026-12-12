@@ -11,10 +11,24 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CHANGES_DIR = join(ROOT, "openspec", "changes");
 const ALLOWED_ARCHITECTS = new Set(["claude", "codex", "antigravity"]);
-// Repository guidance specifies the semantic fields, not a blockquote presentation. Accept both the canonical
-// plain form and the older blockquoted form while keeping the identity and role values exact.
-const ARCHITECT_PATTERN = /^(?:> )?\*\*Architect:\*\*\s+([a-z0-9_-]+)\s*$/m;
-const ROLE_PATTERN = /^(?:> )?\*\*Architect Role:\*\*\s+assigned\s*$/m;
+// Plain text, blockquotes and list bullets can express the same assignment.
+const ARCHITECT_PATTERN = /^(?:>[ \t]+|[-*+][ \t]+)?\*\*Architect:\*\*[ \t]+([^\r\n]*)$/gm;
+const ROLE_PATTERN = /^(?:>[ \t]+|[-*+][ \t]+)?\*\*Architect Role:\*\*[ \t]+([^\r\n]*)$/gm;
+function outsideFencedExamples(content: string): string {
+  let fence: string | undefined;
+  return content.split(/\r?\n/).filter(line => {
+    const edge = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (edge?.[1]?.startsWith(fence) && edge[2]?.trim() === "") fence = undefined;
+      return false;
+    }
+    if (edge?.[1]) {
+      fence = edge[1];
+      return false;
+    }
+    return true;
+  }).join("\n");
+}
 const args = process.argv.slice(2);
 if (args.length > 1 || (args.length === 1 && args[0] !== "--json")) {
   process.stderr.write("Usage: validate-openspec-architect.ts [--json]\n");
@@ -55,12 +69,13 @@ function validateOpenSpecArchitects(): number {
       if (!existsSync(artifactPath) || !trackedArtifacts.has(rel)) {
         continue;
       }
-      const content = readFileSync(artifactPath, "utf8");
-      const match = ARCHITECT_PATTERN.exec(content);
-      if (!match || !ALLOWED_ARCHITECTS.has(match[1] ?? "")) {
+      const content = outsideFencedExamples(readFileSync(artifactPath, "utf8"));
+      const architects = [...content.matchAll(ARCHITECT_PATTERN)];
+      if (architects.length !== 1 || !ALLOWED_ARCHITECTS.has(architects[0]?.[1]?.trim().toLowerCase() ?? "")) {
         changeErrors.push(`${rel}: missing or invalid frontier Architect`);
       }
-      if (!ROLE_PATTERN.test(content)) {
+      const roles = [...content.matchAll(ROLE_PATTERN)];
+      if (roles.length !== 1 || roles[0]?.[1]?.trim() !== "assigned") {
         changeErrors.push(`${rel}: Architect Role must be assigned`);
       }
     }

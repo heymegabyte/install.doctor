@@ -23,5 +23,6 @@ for name in onboard explore; do
   }
 done
 
+node "$ROOT/scripts/test-openspec-architect-fields.mjs"
 node --experimental-strip-types "$ROOT/scripts/validate-openspec-architect.ts"
 echo 'openspec-architect-gate: PASS'
