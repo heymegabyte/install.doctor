@@ -11,6 +11,14 @@ Install Doctor makes it easy to customize what software is installed on your dev
 
 The basics of customizing the software you want to install on your device with your fork are outlined on the [Customization](/docs/customization) page. There, you can find details on how to define a list of software packages you want to install. You can customize the software installed by editing our templates or even defining hostname-specific lists.
 
+## Velorn video editor
+
+The approved online provisioning plan includes the Velorn AI video production editor for supported Standard and Full desktop profiles. The installer selects the pinned Apple Silicon or Intel DMG on macOS and the pinned x64 AppImage on Linux. It verifies the artifact before installing in the user's account. On macOS, look for Velorn in your Applications folder. On Linux, look for it in your desktop application menu.
+
+Headless, server, restricted, offline, and unsupported targets skip this task. The installer also skips Velorn when the plan lacks network consent. Plan review shows the Velorn task before the download begins.
+
+To generate media through your own ComfyUI instance, configure its endpoint in Velorn. Run or provision ComfyUI separately. For a remote instance, use an authenticated endpoint or a loopback tunnel appropriate to your deployment. [Velorn release and connection notes](https://github.com/VelornLabs/velorn/releases/tag/v0.4.6)
+
 ## Plugins
 
 Several programs that many developers and power-users use include Google Chrome, Mozilla, and Visual Studio Code. Install Doctor supports pre-installing and configuring addons for these applications and more by defining lists of plugins to install, similar to how you define the list of software packages you would like to install on your device.
