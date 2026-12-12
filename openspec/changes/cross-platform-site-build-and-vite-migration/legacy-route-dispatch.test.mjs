@@ -44,3 +44,21 @@ test("serves the directory index at the slashless canonical target", async () =>
   const response = await worker.fetch(new Request(origin + "/docs/prompt"), assets);
   assert.equal(await response.text(), "/docs/prompt/");
 });
+
+test("preserves OpenSearch discovery and revalidates release-sensitive assets", async () => {
+  const discovery = await worker.fetch(new Request(origin + "/opensearch.xml"), assets);
+  assert.equal(discovery.status, 301);
+  assert.equal(discovery.headers.get("location"), "/docs/opensearch.xml");
+
+  for (const [path, type] of [
+    ["/docs/opensearch.xml", "application/opensearchdescription+xml"],
+    ["/manifest.json", "application/manifest+json"],
+    ["/sw.js", "text/plain;charset=UTF-8"],
+  ]) {
+    const response = await worker.fetch(new Request(origin + path), assets);
+    assert.equal(response.headers.get("content-type"), type);
+    assert.equal(response.headers.get("cache-control"), "max-age=0, must-revalidate");
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(response.headers.get("x-frame-options"), "SAMEORIGIN");
+  }
+});
