@@ -3416,6 +3416,11 @@ EOF
   PBS_OFFSET_MIN="$(( HOST_HASH % 90 ))"
   PBS_HOUR="$(( 1 + (45 + PBS_OFFSET_MIN) / 60 ))"
   PBS_MIN="$(( (45 + PBS_OFFSET_MIN) % 60 ))"
+  # Keep daily host verification outside the 01:00 Proxmox guest backup window.
+  case "$HOST_SHORT" in
+    omen) PBS_HOUR=0; PBS_MIN=5 ;;
+    legion) PBS_HOUR=0; PBS_MIN=30 ;;
+  esac
   PBS_CAL="$(printf '*-*-* %02d:%02d:00' "$PBS_HOUR" "$PBS_MIN")"
   run_root install -d -m 0755 /etc/systemd/system/pbs-workstation-backup.timer.d
   printf '[Timer]\nOnCalendar=\nOnCalendar=%s\nRandomizedDelaySec=5m\n' "$PBS_CAL" > "$TMP_DIR/pbs-stagger.conf"
