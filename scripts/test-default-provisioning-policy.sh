@@ -16,7 +16,7 @@ EXPECTED=(
   amazon-q anythingllm arc block-goose chrome-remote-desktop-host clamav
   etcd fail2ban firefox google-assistant kvm langgraph-studio languagetool
   microsoft-edge microsoft-remote-desktop msty netdata nginx parallels
-  privoxy redis samba sftpgo tor tor-browser trae virtualbox
+  privoxy qlty redis samba sftpgo tor tor-browser trae virtualbox
   visual-studio vmware poetry
 )
 
