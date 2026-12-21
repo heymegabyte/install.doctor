@@ -47,7 +47,7 @@ function readGoogle(plan, args, format) {
   const account = args[0] === "config" ? [] : ["--account", plan.operatorAccount];
   const result = spawnSync("gcloud", [...args, ...account, "--format", format, "--quiet"], {
     encoding: "utf8",
-    // Three local checks plus two metadata reads fit the 52-second launcher.
+    // Basic mode uses five calls. The optional binding check uses eleven.
     timeout: args[0] === "config" ? 5_000 : 15_000,
     killSignal: "SIGKILL",
     maxBuffer: 128 * 1024,
@@ -115,14 +115,84 @@ function preflight(plan) {
   return { project: "verified", serviceAccount: matches ? "verified" : "scope_mismatch" };
 }
 
+// Accept one deliberately narrow, project-local OIDC profile. A reviewed
+// subject must be immutable at its issuer. Metadata cannot prove that property.
+function reviewBinding(plan, trust) {
+  const fields = ["projectId", "projectNumber", "serviceAccountId", "poolId", "providerId", "issuer", "audience", "subject"];
+  const id = /^(?!gcp-)[a-z][a-z0-9-]{2,30}[a-z0-9]$/;
+  if (!trust || Object.keys(trust).length !== fields.length ||
+      !fields.every(key => Object.hasOwn(trust, key) && typeof trust[key] === "string") ||
+      trust.projectId !== plan.projectId || !sameId(trust.projectNumber, plan.projectNumber) ||
+      !sameId(trust.serviceAccountId, plan.serviceAccount.uniqueId) ||
+      !id.test(trust.poolId) || !id.test(trust.providerId) ||
+      [".", ".."].includes(trust.subject) || !/^[a-zA-Z0-9_:.@-]{1,127}$/.test(trust.subject) ||
+      !/^https:\/\/[a-z0-9.-]+(?:\/[a-zA-Z0-9_.~-]+)*$/.test(trust.issuer)) throw new Error();
+  const issuer = new URL(trust.issuer);
+  if (!issuer.hostname.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) ||
+      issuer.origin + (issuer.pathname === "/" ? "" : issuer.pathname) !== trust.issuer) throw new Error();
+  const pool = "projects/" + trust.projectNumber + "/locations/global/workloadIdentityPools/" + trust.poolId;
+  const provider = pool + "/providers/" + trust.providerId;
+  if (trust.audience !== "https://iam.googleapis.com/" + provider) throw new Error();
+  return { ...trust, pool, provider, principal: "principal://iam.googleapis.com/" + pool + "/subject/" + trust.subject };
+}
+
+function one(values, value) {
+  return Array.isArray(values) && values.length === 1 && values[0] === value;
+}
+
+function active(row, name) {
+  return row?.name === name && row.state === "ACTIVE" && (row.disabled === undefined || row.disabled === false);
+}
+
+function providerMatches(rows, trust) {
+  if (!Array.isArray(rows) || rows.length !== 1 || !active(rows[0], trust.provider)) return false;
+  const row = rows[0];
+  return row.oidc?.issuerUri === trust.issuer && one(row.oidc.allowedAudiences, trust.audience) &&
+    row.attributeMapping?.["google.subject"] === "assertion.sub" && Object.keys(row.attributeMapping).length === 1 &&
+    row.attributeCondition === "assertion.sub == '" + trust.subject + "'";
+}
+
+function directBindingMatches(policy, trust) {
+  const bindings = policy?.bindings;
+  if (!Array.isArray(bindings) || bindings.length !== 1) return false;
+  const binding = bindings[0];
+  return binding?.role === "roles/iam.workloadIdentityUser" && Object.keys(binding).length === 2 &&
+    one(binding.members, trust.principal);
+}
+
+function checkBinding(plan, trust, evidence) {
+  const held = { ...evidence, federation: "unchecked", workloadAccess: "unchecked" };
+  if (evidence.serviceAccount !== "verified") return held;
+  const steps = [
+    [["iam", "workload-identity-pools", "describe", trust.poolId, "--location=global"],
+      "json(name,state,disabled)", row => active(row, trust.pool)],
+    [["iam", "workload-identity-pools", "providers", "list", "--workload-identity-pool=" + trust.poolId,
+      "--location=global", "--limit=2"],
+      "json(name,state,disabled,attributeMapping,attributeCondition,oidc.issuerUri,oidc.allowedAudiences)", providerMatches],
+    [["iam", "service-accounts", "get-iam-policy", trust.serviceAccountId], "json(bindings)", directBindingMatches],
+  ];
+  for (const [command, format, matches] of steps) {
+    const result = readGoogle(plan, [...command, "--project", plan.projectId], format);
+    const drift = operatorIssue(plan);
+    if (drift) return { ...held, ...drift };
+    if (result.status !== "read") return { ...held, federation: result.status };
+    if (!matches(result.row, trust)) return { ...held, federation: "metadata_mismatch" };
+  }
+  return { ...held, federation: "direct_binding_matched" };
+}
+
 try {
-  if (process.argv.length !== 3 || process.env.CLOUDSDK_ACTIVE_CONFIG_NAME) throw new Error();
+  const mode = process.argv.length === 5 && process.argv[3] === "--federation";
+  if ((!mode && process.argv.length !== 3) || process.env.CLOUDSDK_ACTIVE_CONFIG_NAME) throw new Error();
   const path = process.argv[2];
   const plan = path && parseMetadata(readFileSync(path, "utf8"));
   if (!checkPlan(plan)) throw new Error();
-  const evidence = preflight(plan);
+  const trust = mode && reviewBinding(plan, parseMetadata(readFileSync(process.argv[4], "utf8")));
+  const scope = preflight(plan);
+  const evidence = mode ? checkBinding(plan, trust, scope) : scope;
   console.log(JSON.stringify(evidence));
-  if (evidence.project !== "verified" || evidence.serviceAccount !== "verified") process.exitCode = 1;
+  if (evidence.project !== "verified" || evidence.serviceAccount !== "verified" ||
+      (mode && evidence.federation !== "direct_binding_matched")) process.exitCode = 1;
 } catch {
   console.error("Google credential preflight requires a valid reviewed scope file.");
   process.exitCode = 2;
