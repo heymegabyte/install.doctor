@@ -47,7 +47,9 @@ function readGoogle(plan, args, format) {
   const account = args[0] === "config" ? [] : ["--account", plan.operatorAccount];
   const result = spawnSync("gcloud", [...args, ...account, "--format", format, "--quiet"], {
     encoding: "utf8",
-    timeout: 15_000,
+    // Three local checks plus two metadata reads fit the 52-second launcher.
+    timeout: args[0] === "config" ? 5_000 : 15_000,
+    killSignal: "SIGKILL",
     maxBuffer: 128 * 1024,
     env: {
       ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name === "CLOUDSDK_CONFIG" || !name.startsWith("CLOUDSDK_"))),
@@ -65,7 +67,7 @@ function readGoogle(plan, args, format) {
   }
 }
 
-function preflight(plan) {
+function operatorIssue(plan) {
   const configuration = readGoogle(plan, ["config", "list"], "json(core.account,auth,api_endpoint_overrides)");
   if (configuration.status !== "read") {
     return { project: configuration.status, serviceAccount: "unchecked" };
@@ -82,9 +84,17 @@ function preflight(plan) {
       Array.isArray(section) || Object.keys(section).length > 0)) {
     return { project: "identity_override_present", serviceAccount: "unchecked" };
   }
+  return null;
+}
+
+function preflight(plan) {
+  const initial = operatorIssue(plan);
+  if (initial) return initial;
 
   const project = readGoogle(plan, ["projects", "describe", plan.projectId],
     "json(projectId,projectNumber,parent,lifecycleState)");
+  const afterProject = operatorIssue(plan);
+  if (afterProject) return afterProject;
   if (project.status !== "read") return { project: project.status, serviceAccount: "unchecked" };
   const observedProject = project.row;
   if (observedProject?.projectId !== plan.projectId || !sameId(observedProject.projectNumber, plan.projectNumber) ||
@@ -95,6 +105,8 @@ function preflight(plan) {
 
   const service = readGoogle(plan, ["iam", "service-accounts", "describe", plan.serviceAccount.email, "--project", plan.projectId],
     "json(email,uniqueId,projectId,disabled)");
+  const afterService = operatorIssue(plan);
+  if (afterService) return afterService;
   if (service.status !== "read") return { project: "verified", serviceAccount: service.status };
   const account = service.row;
   const matches = account?.email === plan.serviceAccount.email &&
