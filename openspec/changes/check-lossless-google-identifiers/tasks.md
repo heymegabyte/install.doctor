@@ -9,3 +9,4 @@
 - [x] Check native JSON tokens on both sides of the comparison and qualify with all three suites.
 
 - [x] Reject duplicate JSON names, including escape aliases, on both inputs. Check distinct sibling scopes.
+- [x] Verify that unsupported input, account IDs and ambiguous profile selection stop before the first CLI call.

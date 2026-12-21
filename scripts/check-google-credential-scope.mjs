@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-const email = /^[^\s@]+@[^\s@]+$/;
+const email = /^(?!-)[^\s@]+@[^\s@]+$/;
 const projectId = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 // A rounded JSON number can stringify to a different account's decimal ID.
 const exactId = value => typeof value === "string" ? /^\d+$/.test(value) :
@@ -31,11 +31,13 @@ function parseMetadata(text) {
   return parsed;
 }
 
+// Every required field is checked below. Reject extra keys at each level.
 function checkPlan(plan) {
-  return typeof plan?.operatorAccount === "string" && email.test(plan.operatorAccount) &&
+  return Object.keys(plan).length === 5 && typeof plan.operatorAccount === "string" && email.test(plan.operatorAccount) &&
     typeof plan.projectId === "string" && projectId.test(plan.projectId) && exactId(plan.projectNumber) &&
-    ["folder", "organization"].includes(plan.parent?.type) && exactId(plan.parent?.id) &&
-    typeof plan.serviceAccount?.email === "string" && email.test(plan.serviceAccount.email) &&
+    Object.keys(plan.parent).length === 2 && ["folder", "organization"].includes(plan.parent.type) && exactId(plan.parent.id) &&
+    Object.keys(plan.serviceAccount).length === 2 && typeof plan.serviceAccount.email === "string" &&
+    /^[a-z][a-z0-9-]{4,28}[a-z0-9]@[^@]+$/.test(plan.serviceAccount.email) &&
     plan.serviceAccount.email.endsWith(`@${plan.projectId}.iam.gserviceaccount.com`) &&
     exactId(plan.serviceAccount.uniqueId);
 }
@@ -102,9 +104,10 @@ function preflight(plan) {
 }
 
 try {
-  const [path] = process.argv.slice(2);
+  if (process.argv.length !== 3 || process.env.CLOUDSDK_ACTIVE_CONFIG_NAME) throw new Error();
+  const path = process.argv[2];
   const plan = path && parseMetadata(readFileSync(path, "utf8"));
-  if (!checkPlan(plan)) throw new Error("Invalid plan");
+  if (!checkPlan(plan)) throw new Error();
   const evidence = preflight(plan);
   console.log(JSON.stringify(evidence));
   if (evidence.project !== "verified" || evidence.serviceAccount !== "verified") process.exitCode = 1;

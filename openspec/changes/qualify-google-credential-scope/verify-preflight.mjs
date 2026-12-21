@@ -10,6 +10,14 @@ const probe = fileURLToPath(new URL("../../../scripts/check-google-credential-sc
 const planPath = join(temp, "scope.json");
 const stub = `#!/usr/bin/env node
 const args = process.argv.slice(2);
+const operator = ["--account", "operator@example.test", "--format"];
+const expected = {
+  config: ["config","list","--format","json(core.account,auth,api_endpoint_overrides)","--quiet"],
+  projects: ["projects","describe","fixture-project",...operator,"json(projectId,projectNumber,parent,lifecycleState)","--quiet"],
+  iam: ["iam","service-accounts","describe","bootstrap@fixture-project.iam.gserviceaccount.com","--project","fixture-project",...operator,"json(email,uniqueId,projectId,disabled)","--quiet"],
+};
+if (process.env.SCOPE_FIXTURE !== "never-call" &&
+    (process.env.CLOUDSDK_CORE_DISABLE_PROMPTS !== "1" || JSON.stringify(args) !== JSON.stringify(expected[args[0]]))) process.exit(11);
 const selected = args.includes("--account") ? args[args.indexOf("--account") + 1] : undefined;
 if (args[0] !== "config" && selected !== "operator@example.test") process.exit(7);
 if (process.env.CLOUDSDK_AUTH_ACCESS_TOKEN || process.env.CLOUDSDK_API_ENDPOINT_OVERRIDES_IAM) process.exit(8);
@@ -151,8 +159,22 @@ try {
     assert.doesNotMatch(result.stdout + result.stderr, /SYNTHETIC_PRIVATE_SENTINEL/);
   }
   const marker = join(temp, "unexpected-call");
-  for (const [label, input] of [
+  for (const [label, input, extraEnv = {}, extraArgs = []] of [
+    ["named profile", plan, { CLOUDSDK_ACTIVE_CONFIG_NAME: "alternate" }],
+    ["extra argument", plan, {}, ["unexpected.json"]],
+    ["unknown field", { ...plan, operator: "operator@example.test" }],
+    ["extra parent", { ...plan, parent: { ...plan.parent, organization: "other" } }],
+    ["extra account", { ...plan, serviceAccount: { ...plan.serviceAccount, name: "other" } }],
+    ["operator flag", { ...plan, operatorAccount: "--account=operator@example.test" }],
+    ...["--test", "small", "1first", "end-in-", "Uppercase", "a".repeat(31), "user.name"].map(id => [
+      "invalid service account local part", { ...plan, serviceAccount: {
+        ...plan.serviceAccount, email: id + "@fixture-project.iam.gserviceaccount.com",
+      } },
+    ]),
     ["duplicate plan", JSON.stringify(plan).replace('{"operatorAccount"', '{"operatorAccount":"other@example.test","\\u006fperatorAccount"')],
+    ["operator with prefix", { ...plan, operatorAccount: " example@example.test" }],
+    ["operator with suffix", { ...plan, operatorAccount: "operator@example.test " }],
+    ["invalid number prefix", { ...plan, projectNumber: "bad123456" }],
     ["invalid operator", { ...plan, operatorAccount: "not-an-email" }],
     ["invalid project", { ...plan, projectId: "bad_project", serviceAccount: {
       ...plan.serviceAccount, email: "bootstrap@bad_project.iam.gserviceaccount.com",
@@ -173,14 +195,15 @@ try {
     ["rounded plan", JSON.stringify(plan).replace('"123456789012345680000"', "123456789012345678901")],
   ]) {
     writeFileSync(planPath, typeof input === "string" ? input : JSON.stringify(input));
-    const invalid = spawnSync(process.execPath, [probe, planPath], {
+    const invalid = spawnSync(process.execPath, [probe, planPath, ...extraArgs], {
       encoding: "utf8", env: {
-        ...process.env, PATH: temp + delimiter + process.env.PATH, SCOPE_FIXTURE: "never-call", CALL_MARKER: marker,
+        ...process.env, PATH: temp + delimiter + process.env.PATH, SCOPE_FIXTURE: "never-call", CALL_MARKER: marker, ...extraEnv,
       },
     });
     assert.equal(existsSync(marker), false, label);
     assert.equal(invalid.status, 2, label);
     assert.equal(invalid.stdout, "");
+    assert.match(invalid.stderr, /^Google credential preflight requires a valid reviewed scope file/);
     assert.doesNotMatch(invalid.stderr, /1234567890123456|operator@example/);
   }
   console.log("Verified exact Google scope, reauthentication, disabled identity, CLI override rejection, and redaction.");

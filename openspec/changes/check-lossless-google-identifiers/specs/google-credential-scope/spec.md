@@ -36,3 +36,7 @@ The preflight SHALL accept decimal strings and nonnegative safe integers only fo
 - **WHEN** two keys decode to the same name in one object of a plan or Google response
 - **THEN** reject the plan before invoking the CLI or stop verification on that response
 - **AND** allow the same name in separate objects and punctuation inside strings
+
+#### Scenario: Ambiguous command or configuration selection
+- **WHEN** the caller supplies extra arguments or plan fields, an option-like operator, an invalid user-managed service account ID, or a named configuration override
+- **THEN** the checker stops before any Google command and does not log supplied metadata
