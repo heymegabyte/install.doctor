@@ -1,0 +1,3 @@
+- [x] 1. Reproduce the root mismatch without weakening the named workload check.
+- [x] 2. Test identities, options, malformed input, denied access, replay and redaction.
+- [x] 3. Implement two bounded reads and qualify the standalone checker.
