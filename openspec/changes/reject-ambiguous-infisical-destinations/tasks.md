@@ -1,0 +1,5 @@
+- [x] 1. Reproduce aliases, duplicate names and partial response acceptance offline.
+- [x] 2. Harden named destination selection and both command input decoders.
+- [x] 3. Verify the downstream stop condition and independent root sync compatibility.
+- [x] 4. Run isolated tests, coverage, strict validation and patch checks.
+- [x] 5. Reject ambiguous workload replies and verify reciprocal denial controls.

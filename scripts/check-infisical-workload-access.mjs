@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { verifyInfisicalCredentialDestination } from "./check-infisical-credential-destination.mjs";
+import { readInfisicalReply, readInfisicalScope, verifyInfisicalCredentialDestination } from "./check-infisical-credential-destination.mjs";
 
 const canaryName = "GOOGLE_CREDENTIAL_SCOPE_CANARY";
 
@@ -47,12 +46,9 @@ export async function verifyInfisicalWorkloadAccess(plan, trustedOrigin, tokens,
         redirect: "error",
         signal: AbortSignal.timeout(10_000),
       });
-      if (!expectRead || response.status !== 200) {
-        await response.body?.cancel();
-        if (response.status === 403) return "denied";
-        return !expectRead && response.ok ? "unexpected_access" : "unverified";
-      }
-      const { secret } = await response.json();
+      const reply = await readInfisicalReply(response, expectRead);
+      if (reply.state !== "read") return reply.state;
+      const { secret } = reply.data;
       if (secret?.secretKey !== canaryName || secret.type !== "shared" || secret.secretPath !== scope.path ||
           secret.workspace !== scope.projectId || secret.environment !== scope.environment ||
           secret.secretValueHidden !== false || typeof secret.secretValue !== "string") return "scope_or_value_unverified";
@@ -75,7 +71,7 @@ export async function verifyInfisicalWorkloadAccess(plan, trustedOrigin, tokens,
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [file] = process.argv.slice(2);
-    const plan = JSON.parse(readFileSync(file, "utf8"));
+    const plan = readInfisicalScope(file);
     const receipt = await verifyInfisicalWorkloadAccess(plan, process.env.INFISICAL_TRUSTED_ORIGIN, {
       metadata: process.env.INFISICAL_METADATA_TOKEN,
       target: process.env.INFISICAL_TARGET_WORKLOAD_TOKEN,
