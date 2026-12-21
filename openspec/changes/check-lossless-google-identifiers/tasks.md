@@ -1,0 +1,11 @@
+- [x] Reproduce a false match with synthetic metadata.
+- [x] Apply the same lossless check to reviewed and observed IDs.
+- [x] Run the Google preflight fixture without provider access.
+- [x] Confirm omission and boolean false pass while malformed status fails.
+- [x] Reproduce a call for a project ID array with a local marker and reject malformed plans before any call.
+- [x] Exercise project, parent, account, unavailable CLI and malformed response cases.
+- [x] Exercise omitted provider fields, empty vs malformed overrides, isolated SDK configuration retention and malformed scalar plans.
+- [x] Reproduce the configured-account override in a temporary Google CLI profile and reject mismatched profiles before metadata access.
+- [x] Check native JSON tokens on both sides of the comparison and qualify with all three suites.
+
+- [x] Reject duplicate JSON names, including escape aliases, on both inputs. Check distinct sibling scopes.

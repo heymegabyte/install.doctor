@@ -3,19 +3,47 @@ import { readFileSync } from "node:fs";
 
 const email = /^[^\s@]+@[^\s@]+$/;
 const projectId = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
-const number = /^\d+$/;
+// A rounded JSON number can stringify to a different account's decimal ID.
+const exactId = value => typeof value === "string" ? /^\d+$/.test(value) :
+  Number.isSafeInteger(value) && value >= 0;
+const sameId = (observed, reviewed) => exactId(observed) && String(observed) === String(reviewed);
+
+// Identity fields can round to safe integers even for noninteger JSON input.
+// Node 24 exposes the original number token. Reject ambiguous representations.
+function parseMetadata(text) {
+  const parsed = JSON.parse(text, (key, value, context) => {
+    if (typeof value !== "number" || !["projectNumber", "id", "uniqueId"].includes(key)) return value;
+    return context?.source === String(value) && /^\d+$/.test(context.source) ? value : null;
+  });
+  // JSON.parse validates syntax but keeps only the last value of duplicate keys.
+  // Consume whole strings so punctuation inside values cannot change scope.
+  const scopes = [];
+  for (const [token, key] of text.matchAll(/("(?:[^"\\]|\\.)*")\s*:?|[{}]/g)) {
+    if (token === "{") scopes.push(new Set());
+    else if (token === "}") scopes.pop();
+    else if (token.endsWith(":")) {
+      const name = JSON.parse(key);
+      const keys = scopes.at(-1);
+      if (keys.has(name)) throw new Error("Ambiguous metadata");
+      keys.add(name);
+    }
+  }
+  return parsed;
+}
 
 function checkPlan(plan) {
   return typeof plan?.operatorAccount === "string" && email.test(plan.operatorAccount) &&
-    projectId.test(plan.projectId ?? "") && number.test(plan.projectNumber ?? "") &&
-    ["folder", "organization"].includes(plan.parent?.type) && number.test(plan.parent?.id ?? "") &&
-    email.test(plan.serviceAccount?.email ?? "") &&
+    typeof plan.projectId === "string" && projectId.test(plan.projectId) && exactId(plan.projectNumber) &&
+    ["folder", "organization"].includes(plan.parent?.type) && exactId(plan.parent?.id) &&
+    typeof plan.serviceAccount?.email === "string" && email.test(plan.serviceAccount.email) &&
     plan.serviceAccount.email.endsWith(`@${plan.projectId}.iam.gserviceaccount.com`) &&
-    number.test(plan.serviceAccount.uniqueId ?? "");
+    exactId(plan.serviceAccount.uniqueId);
 }
 
 function readGoogle(plan, args, format) {
-  const result = spawnSync("gcloud", [...args, "--account", plan.operatorAccount, "--format", format, "--quiet"], {
+  // --account would replace the very property that config list must observe.
+  const account = args[0] === "config" ? [] : ["--account", plan.operatorAccount];
+  const result = spawnSync("gcloud", [...args, ...account, "--format", format, "--quiet"], {
     encoding: "utf8",
     timeout: 15_000,
     maxBuffer: 128 * 1024,
@@ -29,7 +57,7 @@ function readGoogle(plan, args, format) {
     return { status: reauth ? "reauthentication_required" : "unverified" };
   }
   try {
-    return { status: "read", row: JSON.parse(result.stdout) };
+    return { status: "read", row: parseMetadata(result.stdout) };
   } catch {
     return { status: "unverified" };
   }
@@ -57,8 +85,8 @@ function preflight(plan) {
     "json(projectId,projectNumber,parent,lifecycleState)");
   if (project.status !== "read") return { project: project.status, serviceAccount: "unchecked" };
   const observedProject = project.row;
-  if (observedProject?.projectId !== plan.projectId || String(observedProject.projectNumber) !== String(plan.projectNumber) ||
-      observedProject.parent?.type !== plan.parent.type || String(observedProject.parent.id) !== String(plan.parent.id) ||
+  if (observedProject?.projectId !== plan.projectId || !sameId(observedProject.projectNumber, plan.projectNumber) ||
+      observedProject.parent?.type !== plan.parent.type || !sameId(observedProject.parent.id, plan.parent.id) ||
       observedProject.lifecycleState !== "ACTIVE") {
     return { project: "scope_mismatch", serviceAccount: "unchecked" };
   }
@@ -68,14 +96,14 @@ function preflight(plan) {
   if (service.status !== "read") return { project: "verified", serviceAccount: service.status };
   const account = service.row;
   const matches = account?.email === plan.serviceAccount.email &&
-    String(account.uniqueId) === String(plan.serviceAccount.uniqueId) &&
-    account.projectId === plan.projectId && account.disabled !== true;
+    sameId(account.uniqueId, plan.serviceAccount.uniqueId) &&
+    account.projectId === plan.projectId && (account.disabled === undefined || account.disabled === false);
   return { project: "verified", serviceAccount: matches ? "verified" : "scope_mismatch" };
 }
 
 try {
   const [path] = process.argv.slice(2);
-  const plan = path && JSON.parse(readFileSync(path, "utf8"));
+  const plan = path && parseMetadata(readFileSync(path, "utf8"));
   if (!checkPlan(plan)) throw new Error("Invalid plan");
   const evidence = preflight(plan);
   console.log(JSON.stringify(evidence));
