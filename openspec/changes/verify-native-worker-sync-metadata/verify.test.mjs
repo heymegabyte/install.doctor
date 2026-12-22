@@ -171,6 +171,9 @@ test("reject unsafe paths and preserve nested object scope while parsing duplica
   await check({second:new Response('{"secretSync":'+JSON.stringify(secretSync)+',"secretSync":'+JSON.stringify(secretSync)+'}')});
   await check({second:{secretSync:{...secretSync,lastSyncedAt:"2025-01-01T00:00:00.000Zextra"}}});
   await check({second:{secretSync:{...secretSync,lastSyncedAt:[lastSyncedAt]}}});
-  await check({second:{secretSync:{...secretSync,lastSyncMessage:'{"extra":1,"extra":2}'},
-    detail:{name:1}, other:{name:2}},state:"verified"});
+  const details = { detail: { name: 1 }, other: { name: 2 } };
+  const nested = { ...secretSync, lastSyncMessage: '{"extra":1,"extra":2}', ...details };
+  await check({ second: { secretSync: nested }, state: "verified" });
+  // New top-level fields require review. Nested metadata remains opaque.
+  await check({ second: { secretSync, ...details } });
 });

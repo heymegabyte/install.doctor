@@ -92,3 +92,101 @@ test("bounds the expected names without implicitly accepting a partial set", asy
   });
   await check({secrets:rows},{...result,count:128},keys);
 });
+
+async function inspect(stage, transform, wanted = { state: "unverified" }) {
+  let reads = 0;
+  const observed = await sync.verifyWorkerSource(raw, expected, () => "fixture", () => {
+    const current = reads++;
+    const body = structuredClone([{ project }, { secretSync }, { secrets }][current]);
+    return current === stage ? transform(body) : Response.json(body);
+  });
+  assert.deepEqual(observed, wanted);
+  assert.equal(reads, wanted.state === "unverified" ? stage + 1 : 3);
+}
+
+for (const [index, name] of ["project", "sync", "list"].entries()) {
+  test(name + " stops on ambiguous envelopes without exposing diagnostics", async () => {
+    for (const extra of [
+      { success: false }, { success: 1 }, { success: null }, { error: "private_marker" },
+      { error: false }, { errors: ["private_marker"] }, { errors: {} }, { errors: "" },
+      { nextCursor: "private_marker" }, { hasMore: true }, { pagination: {} }, { offset: 1 },
+      { statusCode: 403 }, { extra: null },
+    ]) await inspect(index, body => Response.json({ ...body, ...extra }));
+    await inspect(index, body => Response.json({ ...body, success: true, error: null, errors: [] }), result);
+    await inspect(index, body => Response.json({ ...body, errors: null }), result);
+  });
+  test(name + " cancels ambiguous transport before reading the body", async () => {
+    for (const headers of [{ Location: "" }, { "Content-Range": "items 0-1/3" },
+      { Link: '</other>; rel="next"' }]) {
+      let cancelled = false;
+      await inspect(index, () => new Response(new ReadableStream({
+        start(controller) { controller.enqueue(new Uint8Array([123])); },
+        pull(controller) { controller.close(); },
+        cancel() { cancelled = true; },
+      }, { highWaterMark: 0 }), { headers }));
+      assert.equal(cancelled, true);
+    }
+  });
+}
+
+test("only accepts complete list totals and matching identifiers", async () => {
+  for (const totalCount of [0, 1, 3, "2", null]) await check({ secrets, totalCount });
+  await check({ secrets, totalCount: 2 }, result);
+  for (const key of ["projectId", "environmentId"]) {
+    for (const value of [null, id(9)]) await check({ secrets: [{ ...secrets[0], [key]: value }, secrets[1]] });
+    await check({ secrets: [{ ...secrets[0], [key]: plan[key] }, secrets[1]] }, result);
+  }
+  await inspect(0, body => Response.json({ ...body, totalCount: 1 }));
+  await inspect(1, body => Response.json({ ...body, imports: [] }));
+});
+
+test("rejects ambiguous Production and inconsistent sync metadata at the first read", async () => {
+  for (const name of ["Production", "PRODUCTION", " production "]) {
+    const alias = { id: id(9), slug: "alternative", name };
+    await inspect(0, () => Response.json({ project: { ...project, environments: [environment, alias] } }));
+  }
+  for (const patch of [{ environmentId: id(9) }, { environmentId: null },
+    { lastSyncedAt: "1970-01-01T00:00:00.000Z" }, { lastSyncedAt: "1969-01-01T00:00:00.000Z" }]) {
+    await inspect(1, () => Response.json({ secretSync: { ...secretSync, ...patch } }));
+  }
+  await inspect(1, () => Response.json({ secretSync: { ...secretSync, environmentId: plan.environmentId } }), result);
+});
+
+test("rejects conflicting optional parent identifiers and Production slug aliases", async () => {
+  const alias = { id: id(9), slug: " PrOd ", name: "alternative" };
+  await inspect(0, () => Response.json({ project: { ...project, environments: [environment, alias] } }));
+  for (const [stage, path, field, expectedId] of [
+    [0, ["project", "environments", 0], "projectId", plan.projectId],
+    [1, ["secretSync", "environment"], "projectId", plan.projectId],
+    [1, ["secretSync", "folder"], "envId", plan.environmentId],
+    [1, ["secretSync", "folder"], "environmentId", plan.environmentId],
+    [1, ["secretSync", "folder"], "projectId", plan.projectId],
+    [2, ["secrets", 0], "folderId", plan.folderId],
+  ]) {
+    for (const value of [null, id(9), expectedId]) {
+      await inspect(stage, body => {
+        const target = path.reduce((node, key) => node[key], body);
+        target[field] = value;
+        return Response.json(body);
+      }, value === expectedId ? result : undefined);
+    }
+  }
+});
+
+test("unrelated malformed environments and matching malformed row IDs cannot hide ambiguity", async () => {
+  const good = { id: id(9), slug: "dev", name: "Development" };
+  for (const patch of [{ id: [id(9)] }, { id: "invalid" }, { name: 3 }, { name: "" },
+    { slug: 3 }, { slug: "" }, { slug: " PROD " }, { slug: "PROD" }, { slug: " prod " }]) {
+    await inspect(0, () => Response.json({ project: { ...project, environments: [environment, { ...good, ...patch }] } }));
+  }
+  await inspect(0, () => Response.json({ project: { ...project, environments: [environment, good] } }), result);
+  for (const value of ["invalid", 123, null]) {
+    await check({ secrets: [{ ...secrets[0], id: value, _id: value }, secrets[1]] });
+  }
+});
+
+test("timestamps equal to the observation time are valid", async t => {
+  t.mock.method(Date, "now", () => Date.parse(latestEditAt));
+  await check({ secrets }, { ...result, lastSyncedAt: latestEditAt }, expected, 3,
+    { ...secretSync, lastSyncedAt: latestEditAt });
+});

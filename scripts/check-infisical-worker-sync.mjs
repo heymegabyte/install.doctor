@@ -30,12 +30,30 @@ function reviewed(p) {
     names.every(k => typeof p[k] === "string" && label.test(p[k]));
 }
 
-async function read(path, token, request, base = endpoint) {
+// Each endpoint returns a single reviewed payload. Unknown top-level fields
+// (including continuation hints) require review before accepting evidence.
+function validEnvelope(data, field) {
+  if (!data || typeof data !== "object" || Array.isArray(data) ||
+      (Object.hasOwn(data, "success") && data.success !== true) || data.error != null ||
+      (data.errors != null && (!Array.isArray(data.errors) || data.errors.length !== 0))) return false;
+  const allowed = [field, "success", "error", "errors"];
+  if (field === "secrets") {
+    allowed.push("imports", "totalCount");
+    if (Object.hasOwn(data, "totalCount") && data.totalCount !== data.secrets?.length) return false;
+  }
+  return Object.keys(data).every(key => allowed.includes(key));
+}
+
+async function read(field, path, token, request, base = endpoint) {
   const response = await request(base + path, {
     method: "GET", redirect: "error", signal: AbortSignal.timeout(10000),
     headers: { authorization: "Bearer " + token, accept: "application/json" },
   });
-  if (response.status !== 200 || response.redirected || !response.body) throw new Error("Unavailable");
+  if (response.status !== 200 || response.redirected !== false || !response.body ||
+      response.headers.has("location") || response.headers.has("content-range") || response.headers.has("link")) {
+    await response.body?.cancel();
+    throw new Error("Unavailable");
+  }
   const chunks = [];
   let size = 0;
   for await (const chunk of response.body) {
@@ -43,7 +61,9 @@ async function read(path, token, request, base = endpoint) {
     if (size > 524288) throw new Error("Oversized");
     chunks.push(chunk);
   }
-  return parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+  const data = parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+  if (!validEnvelope(data, field)) throw new Error("Invalid reply");
+  return data;
 }
 
 function matchesProject(p, project) {
@@ -51,19 +71,27 @@ function matchesProject(p, project) {
       project.name !== p.projectName || !Array.isArray(project.environments)) return false;
   if (!project.environments.every(env => typeof env?.id === "string" && uuid.test(env.id) &&
       typeof env.slug === "string" && env.slug && typeof env.name === "string" && env.name)) return false;
-  const candidates = project.environments.filter(env => env.slug === "prod" || env.id === p.environmentId);
+  const candidates = project.environments.filter(env =>
+    env.slug.trim().toLowerCase() === "prod" || env.name.trim().toLowerCase() === "production" ||
+    env.id === p.environmentId);
   return candidates.length === 1 && production(p, candidates[0]);
 }
 
 function production(p, env) {
-  return env?.id === p.environmentId && env.slug === "prod" && env.name === "Production";
+  return env?.id === p.environmentId && agrees(env, "projectId", p.projectId) &&
+    env.slug === "prod" && env.name === "Production";
+}
+
+function agrees(record, field, expected) {
+  return !Object.hasOwn(record, field) || record[field] === expected;
 }
 
 function matchesSync(p, sync) {
   const { destinationConfig: target, syncOptions: options } = sync;
   return sync.id === p.syncId && sync.name === p.syncName && sync.projectId === p.projectId &&
-    production(p, sync.environment) && sync.folderId === p.folderId &&
-    sync.folder.id === p.folderId && sync.folder.path === "/" &&
+    agrees(sync, "environmentId", p.environmentId) && production(p, sync.environment) && sync.folderId === p.folderId &&
+    agrees(sync.folder, "envId", p.environmentId) && agrees(sync.folder, "environmentId", p.environmentId) &&
+    agrees(sync.folder, "projectId", p.projectId) && sync.folder.id === p.folderId && sync.folder.path === "/" &&
     sync.connectionId === p.connectionId && sync.connection.id === p.connectionId &&
     sync.connection.app === "cloudflare" && sync.connection.name === p.connectionName &&
     sync.destination === "cloudflare-workers" && target.scriptId === p.worker &&
@@ -81,16 +109,16 @@ export async function verifyWorkerSync(planText, getSession, request = fetch) {
     if (!reviewed(p)) return unverified;
     const token = await getSession();
     if (typeof token !== "string" || !token || /\s/.test(token)) return unverified;
-    const { project } = await read("projects/" + p.projectId, token, request);
+    const { project } = await read("project", "projects/" + p.projectId, token, request);
     if (!matchesProject(p, project)) return unverified;
-    const { secretSync } = await read("secret-syncs/cloudflare-workers/" + p.syncId, token, request);
+    const { secretSync } = await read("secretSync", "secret-syncs/cloudflare-workers/" + p.syncId, token, request);
     if (!matchesSync(p, secretSync) || secretSync.syncStatus !== "succeeded" ||
         secretSync.lastSyncResult !== "succeeded" || typeof secretSync.lastSyncJobId !== "string" ||
         !secretSync.lastSyncJobId || /\s/.test(secretSync.lastSyncJobId)) return unverified;
     const { lastSyncedAt } = secretSync;
     if (typeof lastSyncedAt !== "string" || lastSyncedAt.length !== 24) return unverified;
     const at = Date.parse(lastSyncedAt);
-    if (!(at <= Date.now()) || new Date(at).toISOString() !== lastSyncedAt) return unverified;
+    if (!(at > 0 && at <= Date.now()) || new Date(at).toISOString() !== lastSyncedAt) return unverified;
     return { state: "verified", lastSyncedAt };
   } catch {
     return unverified;
@@ -113,13 +141,13 @@ export async function verifyWorkerSource(planText, expectedKeys, getSession, req
       return token;
     }, request);
     if (sync.state !== "verified") return unverified;
-    const { projectId } = parse(planText);
+    const { projectId, environmentId, folderId } = parse(planText);
     const query = new URLSearchParams({
       projectId, environment: "prod", secretPath: "/",
       viewSecretValue: "false", expandSecretReferences: "false", recursive: "false",
       includePersonalOverrides: "false", includeImports: "false",
     });
-    const { secrets, imports = [] } = await read("secrets?" + query, token, request, "https://app.infisical.com/api/v4/");
+    const { secrets, imports = [] } = await read("secrets", "secrets?" + query, token, request, "https://app.infisical.com/api/v4/");
     if (!Array.isArray(imports) || imports.length || !Array.isArray(secrets) ||
         secrets.length !== remaining.size) return unverified;
     const seen = new Set();
@@ -128,7 +156,8 @@ export async function verifyWorkerSource(planText, expectedKeys, getSession, req
     for (const entry of secrets) {
       if (typeof entry.id !== "string" || !uuid.test(entry.id) || entry.id !== entry._id ||
           seen.has(entry.id) || entry.workspace !== projectId || entry.environment !== "prod" ||
-          entry.type !== "shared" || entry.secretPath !== "/" || entry.secretValueHidden !== true ||
+          !agrees(entry, "projectId", projectId) || !agrees(entry, "environmentId", environmentId) ||
+          !agrees(entry, "folderId", folderId) || entry.type !== "shared" || entry.secretPath !== "/" || entry.secretValueHidden !== true ||
           !Number.isSafeInteger(entry.version) || entry.version < 1 || !remaining.delete(entry.secretKey)) {
         return unverified;
       }
