@@ -30,8 +30,8 @@ function reviewed(p) {
     names.every(k => typeof p[k] === "string" && label.test(p[k]));
 }
 
-async function read(path, token, request) {
-  const response = await request(endpoint + path, {
+async function read(path, token, request, base = endpoint) {
+  const response = await request(base + path, {
     method: "GET", redirect: "error", signal: AbortSignal.timeout(10000),
     headers: { authorization: "Bearer " + token, accept: "application/json" },
   });
@@ -92,6 +92,53 @@ export async function verifyWorkerSync(planText, getSession, request = fetch) {
     const at = Date.parse(lastSyncedAt);
     if (!(at <= Date.now()) || new Date(at).toISOString() !== lastSyncedAt) return unverified;
     return { state: "verified", lastSyncedAt };
+  } catch {
+    return unverified;
+  }
+}
+
+// Only the visible shared entries at the reviewed Production root. No audit
+// history, secret contents, proof of delivery or permission to activate login.
+export async function verifyWorkerSource(planText, expectedKeys, getSession, request = fetch) {
+  try {
+    if (!Array.isArray(expectedKeys) || !expectedKeys.length || expectedKeys.length > 128) return unverified;
+    const remaining = new Set(expectedKeys);
+    if (remaining.size !== expectedKeys.length) return unverified;
+    for (const key of remaining) {
+      if (typeof key !== "string" || !/^[A-Z_][A-Z0-9_]{0,127}$/.test(key)) return unverified;
+    }
+    let token;
+    const sync = await verifyWorkerSync(planText, async () => {
+      token = await getSession();
+      return token;
+    }, request);
+    if (sync.state !== "verified") return unverified;
+    const { projectId } = parse(planText);
+    const query = new URLSearchParams({
+      projectId, environment: "prod", secretPath: "/",
+      viewSecretValue: "false", expandSecretReferences: "false", recursive: "false",
+      includePersonalOverrides: "false", includeImports: "false",
+    });
+    const { secrets, imports = [] } = await read("secrets?" + query, token, request, "https://app.infisical.com/api/v4/");
+    if (!Array.isArray(imports) || imports.length || !Array.isArray(secrets) ||
+        secrets.length !== remaining.size) return unverified;
+    const seen = new Set();
+    let latestEditAt = "";
+    const now = Date.now();
+    for (const entry of secrets) {
+      if (typeof entry.id !== "string" || !uuid.test(entry.id) || entry.id !== entry._id ||
+          seen.has(entry.id) || entry.workspace !== projectId || entry.environment !== "prod" ||
+          entry.type !== "shared" || entry.secretPath !== "/" || entry.secretValueHidden !== true ||
+          !Number.isSafeInteger(entry.version) || entry.version < 1 || !remaining.delete(entry.secretKey)) {
+        return unverified;
+      }
+      seen.add(entry.id);
+      const at = entry.updatedAt;
+      if (typeof at !== "string" || at.length !== 24 || !(Date.parse(at) > 0 && Date.parse(at) <= now) ||
+          new Date(at).toISOString() !== at) return unverified;
+      if (at > latestEditAt) latestEditAt = at;
+    }
+    return { state: "source_observed", count: seen.size, latestEditAt, lastSyncedAt: sync.lastSyncedAt };
   } catch {
     return unverified;
   }
