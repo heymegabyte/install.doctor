@@ -97,3 +97,71 @@ test("failed project still checks profile and stops before IAM", () =>
 test("stable scope preserves partial IAM failure", () => check({ account: interrupted, service: "unverified" }));
 test("failed IAM plus profile loss invalidates prior project evidence", () =>
   check({ configs: [good(stable), good(stable), interrupted], account: interrupted, expected: "unverified" }));
+
+test("mixed operator result prevents the first resource read", () =>
+  check({ configs: [good({ ...stable, success: false })], expected: "unverified", calls: ["config"] }));
+test("mixed project result preserves the operator recheck but prevents IAM", () =>
+  check({ resource: good({ ...project, errors: ["SENTINEL"] }), expected: "unverified",
+    calls: sequence.slice(0, 3), stdin: true }));
+test("incomplete account preserves only verified project evidence", () =>
+  check({ account: good({ ...iam, nextPageToken: "SENTINEL" }), service: "unverified" }));
+test("late profile error invalidates both earlier matches", () =>
+  check({ configs: [good(stable), good(stable), good({ ...stable, error: "SENTINEL" })],
+    expected: "unverified", stdin: true }));
+
+for (const [label, record, expected] of [
+  ["null profile", null, "unverified"],
+  ["profile list", [stable], "unverified"],
+  ["profile text", "SENTINEL", "unverified"],
+  ["missing core", {}, "operator_account_mismatch"],
+  ["null auth override", { core, auth: null }, "identity_override_present"],
+  ["array endpoint override", { core, api_endpoint_overrides: [] }, "identity_override_present"],
+]) test(label + " cannot identify the operator", () =>
+  check({ configs: [good(record)], expected, calls: ["config"] }));
+
+for (const [label, row] of [
+  ["missing project", null],
+  ["missing project parent", { ...project, parent: null }],
+  ["different organization", { ...project, parent: { type: "organization", id: plan.parent.id } }],
+  ["different parent ID", { ...project, parent: { ...plan.parent, id: "457" } }],
+  ["inactive project", { ...project, lifecycleState: "DELETE_REQUESTED" }],
+  ["rounded project number", { ...project, projectNumber: Number.MAX_SAFE_INTEGER + 1 }],
+]) test(label + " stops before IAM", () =>
+  check({ resource: good(row), expected: "scope_mismatch", calls: sequence.slice(0, 3) }));
+
+test("exact numeric fields and explicitly enabled account preserve identity", () =>
+  check({ resource: good({ ...project, projectNumber: 123456, parent: { ...plan.parent, id: 456 } }),
+    account: good({ ...iam, uniqueId: 789, disabled: false }), service: "verified" }));
+test("non-integer numeric syntax cannot round into an approved identity", () =>
+  check({ account: { status: 0, stdout: JSON.stringify(iam).replace('"789"', '789.00000000000000001') },
+    service: "scope_mismatch" }));
+for (const [label, row] of [
+  ["missing account", null], ["disabled account", { ...iam, disabled: true }],
+  ["foreign project", { ...iam, projectId: "other-project" }],
+  ["different account id", { ...iam, uniqueId: "780" }],
+]) test(label + " leaves only the project verified", () =>
+  check({ account: good(row), service: "scope_mismatch" }));
+
+test("failed profile read without stderr stops before any resource", () =>
+  check({ configs: [{ status: 1 }], expected: "unverified", calls: ["config"] }));
+
+test("unexpected arguments and incomplete plans stop before the first operator read", t => {
+  const dir = mkdtempSync(join(tmpdir(), "invalid-scope-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const scope = join(dir, "input.json");
+  const shim = join(dir, "shim.mjs");
+  const trace = join(dir, "calls");
+  writeFileSync(shim, stub);
+  writeFileSync(trace, "");
+  for (const [review, extra] of [[plan, ["--unknown"]], [{ ...plan, parent: {} }, []]]) {
+    writeFileSync(scope, JSON.stringify(review));
+    const result = spawnSync(process.execPath, ["--import", shim, checker, scope, ...extra], {
+      env: { PATH: dir, HOME: dir, TRACE: trace, REPLIES: "{}", NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE },
+      timeout: 5000, encoding: "utf8",
+    });
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, "");
+    assert.equal(result.stderr, "Google credential preflight requires a valid reviewed scope file.\n");
+    assert.equal(readFileSync(trace, "utf8"), "");
+  }
+});

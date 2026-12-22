@@ -8,6 +8,26 @@ const exactId = value => typeof value === "string" ? /^\d+$/.test(value) :
   Number.isSafeInteger(value) && value >= 0;
 const sameId = (observed, reviewed) => exactId(observed) && String(observed) === String(reviewed);
 
+// Inspect projected records, not arbitrary dictionaries such as labels.
+// A zero exit cannot resolve conflicting failure or continuation evidence.
+function incompleteRecord(row) {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return false;
+  return (Object.hasOwn(row, "success") && row.success !== true) || row.error != null ||
+    [row.errors, row.unreachable].some(items => items != null && (!Array.isArray(items) || items.length !== 0)) ||
+    (Object.hasOwn(row, "hasMore") && row.hasMore !== false) ||
+    [row.nextPageToken, row.next_page_token].some(token => token != null && token !== "");
+}
+
+function parseReply(text) {
+  const value = parseMetadata(text);
+  for (const row of Array.isArray(value) ? value : [value]) {
+    if ([row, row?.core, row?.parent, row?.oidc].some(incompleteRecord)) {
+      throw new Error("Incomplete metadata");
+    }
+  }
+  return value;
+}
+
 // Identity fields can round to safe integers even for noninteger JSON input.
 // Node 24 exposes the original number token. Reject ambiguous representations.
 function parseMetadata(text) {
@@ -61,7 +81,7 @@ function readGoogle(plan, args, format) {
     return { status: reauth ? "reauthentication_required" : "unverified" };
   }
   try {
-    return { status: "read", row: parseMetadata(result.stdout) };
+    return { status: "read", row: parseReply(result.stdout) };
   } catch {
     return { status: "unverified" };
   }

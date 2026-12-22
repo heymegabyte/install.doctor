@@ -166,3 +166,61 @@ for (const [field, value] of [
 ]) test("invalid review value " + field + " " + value, () => run({
   edit: review => { review[field] = value; }, result: "invalid", stop: 0,
 }));
+
+function addEvidence(index, evidence) {
+  return (_, rows) => {
+    const value = JSON.parse(rows[index].stdout);
+    Object.assign(Array.isArray(value) ? value[0] : value, evidence);
+    rows[index].stdout = JSON.stringify(value);
+  };
+}
+
+for (const [index, stage] of [
+  "initial operator", "project", "operator after project", "service account", "operator after account",
+  "pool", "operator after pool", "provider", "operator after provider", "policy", "operator after policy",
+].entries()) {
+  test("zero-exit error cannot establish " + stage, () => run({
+    edit: addEvidence(index, { error: { message: "SENTINEL" } }),
+    stop: index + (index % 2 ? 2 : 1),
+    result: [5, 7, 9].includes(index) ? "unverified" : "unchecked",
+  }));
+}
+
+for (const [caseIndex, evidence] of [
+  { success: false }, { success: 1 }, { success: null }, { error: false },
+  { errors: ["SENTINEL"] }, { errors: {} }, { unreachable: ["SENTINEL"] }, { unreachable: "SENTINEL" },
+  { nextPageToken: "SENTINEL" }, { next_page_token: "SENTINEL" }, { nextPageToken: 0 },
+  { hasMore: true }, { hasMore: "false" },
+].entries()) {
+  test("incomplete policy " + Object.keys(evidence)[0] + " case " + caseIndex, () => run({
+    edit: addEvidence(9, evidence), stdin: true, result: "unverified",
+  }));
+}
+
+test("incomplete nested provider configuration stops before policy", () => run({
+  edit: change(7, [{ ...provider, oidc: { ...provider.oidc, errors: ["SENTINEL"] } }]),
+  stop: 9, result: "unverified",
+}));
+
+for (const stdin of [false, true]) test("empty diagnostics and complete pages, stdin=" + stdin, () => run({
+  edit: (_, rows) => {
+    for (const index of rows.keys()) {
+      addEvidence(index, { success: true, error: null, errors: [], unreachable: [],
+        nextPageToken: "", next_page_token: null, hasMore: false })(_, rows);
+    }
+  }, stdin, result: "direct_binding_matched",
+}));
+
+test("arbitrary project labels do not describe command status", () => run({
+  edit: addEvidence(1, { labels: { error: "text", success: "not-a-boolean", errors: "text",
+    nextPageToken: "SENTINEL", unreachable: "label" } }), result: "direct_binding_matched",
+}));
+
+test("a failure on the selected project parent stops before IAM", () => run({
+  edit: addEvidence(1, { parent: { ...scope.parent, error: "SENTINEL" } }),
+  result: "unchecked", stop: 3,
+}));
+test("a failure in the core operator record stops immediately", () => run({
+  edit: change(0, { core: { ...config.core, errors: ["SENTINEL"] } }),
+  result: "unchecked", stop: 1,
+}));
