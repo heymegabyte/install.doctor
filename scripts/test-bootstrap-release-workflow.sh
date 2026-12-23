@@ -52,6 +52,11 @@ if grep -Eq '^  (push|pull_request|schedule):' "$WORKFLOW"; then fail 'release w
 check 'global token permissions default to none' grep -q '^permissions: {}' "$WORKFLOW"
 check 'release serialization never cancels an in-flight release' grep -q 'cancel-in-progress: false' "$WORKFLOW"
 check 'build is pinned to the canonical master ref' grep -q "github.ref == 'refs/heads/master'" "$tmp/build"
+check 'build installs locked renderer dependencies before the unsigned inventory' awk '
+  /^          npm --prefix packages\/control-plane ci --omit=dev --ignore-scripts --no-audit --no-fund$/ { installed = NR; count++ }
+  /^ +bash scripts\/publish-bootstrap-release\.sh / { render = NR }
+  END { exit !(count == 1 && installed < render) }
+' "$tmp/build"
 check 'build has source read permission' grep -q 'contents: read' "$tmp/build"
 if grep -q 'id-token: write' "$tmp/build"; then fail 'build can mint an OIDC token'; else pass 'build cannot mint an OIDC token'; fi
 check 'only the unprivileged build checks out source' grep -q 'actions/checkout@' "$tmp/build"

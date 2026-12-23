@@ -10,3 +10,7 @@ Production, activation and renewal SHALL assemble the publisher with its runtime
 #### Scenario: Invalid input
 - **WHEN** a necessary module or the enrolled legacy signer is absent or the product identity differs
 - **THEN** assembly or preflight stops before upload without falling back to a different signer
+
+#### Scenario: Clean source tree
+- **WHEN** the production job starts without any control-plane dependencies
+- **THEN** it installs the locked runtime dependencies before rendering the unsigned launcher

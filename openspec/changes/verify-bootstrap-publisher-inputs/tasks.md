@@ -2,3 +2,4 @@
 - [x] Share assembly and load the staged publisher without running a command.
 - [x] Verify isolated signer and copy failures, the original workflow suite and rollback.
 - [x] Confirm all five downloaded copies load on the pinned runtime before credential resolution.
+- [x] Verify the unsigned launcher with the locked runtime dependencies in the producer workspace.
