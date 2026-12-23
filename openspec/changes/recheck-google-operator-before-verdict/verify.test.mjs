@@ -331,3 +331,14 @@ for (const [label, patch] of [
     report: true, resource: { ...killed, ...patch }, expected: "unverified", calls: sequence.slice(0, 3),
   }));
 }
+for (const stdin of [false, true]) {
+  const prefix = stdin ? "stdin" : "standalone";
+  test(prefix + " IAM timeout superseded by operator mismatch", () => check({
+    report: true, stdin, account: killed, expected: "operator_account_mismatch",
+    configs: [good(stable), good(stable), good({ core: { account: "other@example.test" } })],
+  }));
+  test(prefix + " configuration timeout supersedes timed-out resource", () => check({
+    report: true, stdin, account: killed, expected: "unverified", timeoutAt: "config",
+    configs: [good(stable), good(stable), killed],
+  }));
+}
