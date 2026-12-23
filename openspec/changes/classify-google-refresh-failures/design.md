@@ -23,3 +23,9 @@ Run the operator and federation fixtures with Node 24, stdin and file modes and 
 - unverified means missing, conflicting or unknown evidence. Do not infer a login requirement from this status.
 
 The operator and direct federation suites passed 173 tests with Node 24.24.0. The existing verify-preflight.mjs also passed. These synthetic checks use no accounts. Before repinning consumers, require the complete offline replay against the proposed revision. Review the launcher hash and preserve the existing check count in each integration group.
+
+## Noninteractive SDK 569.0.0 follow-up
+
+Codex owns this correction on 6895c4f1. In googlecloudsdk/core/credentials/google_auth_credentials.py, the refresh handler catches ReauthRequiredError when it cannot prompt. It raises ReauthFailError with the exact reason. The prefix comes from third_party/google/auth/exceptions.py. The wrapper and guidance come from googlecloudsdk/core/credentials/exceptions.py. This path omits the original error subtype.
+
+Accept the complete quiet challenge as a standalone message or anchored after the known refresh wrapper. Support the CLI error prefix and standard guidance. A partial phrase, unrelated prefix, extra cause, explicit denial or service failure cannot establish the challenge. Retain the nonzero exit, profile recheck, absence of retries and fixed output. Only use synthetic fixtures. No conclusion about a live account follows.

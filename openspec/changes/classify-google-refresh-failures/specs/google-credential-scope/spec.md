@@ -14,3 +14,11 @@ The checker SHALL expose only a fixed reason for failed Google metadata reads, p
 #### Scenario: Missing or conflicting evidence
 - **WHEN** a failure is interrupted, ambiguous, unrecognized or contains competing instructions and outage evidence
 - **THEN** the failed step reports unverified without forwarding diagnostic text or making a dependent read
+
+#### Scenario: SDK challenge while prompting is disabled
+- **WHEN** the complete documented noninteractive reauthentication failure occurs alone or in a recognized SDK wrapper
+- **THEN** the checker reports reauthentication_required without prompting, retrying or returning diagnostic text
+
+#### Scenario: Quiet failure with contradictory context
+- **WHEN** the quiet failure appears in unrelated text, a denial or a transient failure
+- **THEN** the result stays unverified and dependent access stays blocked

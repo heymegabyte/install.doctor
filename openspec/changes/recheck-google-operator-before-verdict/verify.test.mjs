@@ -252,3 +252,44 @@ test("unrelated numeric identifier does not suppress an explicit challenge", () 
   resource: failed("Request 403: Reauthentication required."), expected: "reauthentication_required",
   calls: sequence.slice(0, 3),
 }));
+
+const quiet = "Reauthentication failed. cannot prompt during non-interactive execution.";
+const command = "ERROR: (gcloud.projects.describe) ";
+const guidance = "\nPlease run:\n\n  $ gcloud auth login\n\nto obtain new credentials.";
+const accountHelp = "\n\nIf you have already logged in with a different account, run:\n\n" +
+  "  $ gcloud config set account ACCOUNT\n\nto select an already authenticated account to use.";
+for (const [name, diagnostic] of Object.entries({
+  alone: quiet,
+  wrapped: refresh + quiet,
+  command: command + refresh + quiet + "\n",
+  advice: refresh + quiet + guidance,
+  complete: command + refresh + quiet + guidance + accountHelp + "\n",
+  crlf: (command + refresh + quiet + guidance + "\n").replaceAll("\n", "\r\n"),
+})) {
+  test("quiet SDK challenge " + name, () => check({
+    resource: failed(diagnostic), expected: "reauthentication_required",
+    stdin: name === "crlf", calls: sequence.slice(0, 3),
+  }));
+}
+for (const [name, diagnostic] of Object.entries({
+  half: "Reauthentication failed.",
+  prompt: "cannot prompt during non-interactive execution.",
+  advice: refresh + guidance + accountHelp,
+  generic: refresh + "invalid_grant",
+  missingPeriod: quiet.slice(0, -1),
+  quote: 'Example: "' + quiet + '"',
+  negated: "Not " + quiet,
+  priorWarning: "No such failure:\n" + quiet,
+  unrelated: "The following error did not occur: " + refresh + quiet,
+  suffix: quiet + " This is not a challenge.",
+  denial: refresh + quiet + "\nHTTP/1.1 403 Forbidden",
+  conflict: "401 Client Error: Unauthorized\n" + quiet,
+  busy: quiet + " HTTP 503",
+  network: "Connection timed out.\n" + refresh + quiet,
+  server: command + refresh + quiet + guidance + "\nserver_error",
+  repeated: quiet + "\n" + quiet,
+})) {
+  test("quiet SDK uncertain " + name, () => check({
+    resource: failed(diagnostic), expected: "unverified", calls: sequence.slice(0, 3),
+  }));
+}

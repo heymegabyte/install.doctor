@@ -62,11 +62,30 @@ function checkPlan(plan) {
     exactId(plan.serviceAccount.uniqueId);
 }
 
+// SDK 569.0.0 converts a required challenge to ReauthFailError when
+// prompting is disabled. Match the whole diagnostic, never a quoted example.
+const quietFailure = "Reauthentication failed. cannot prompt during non-interactive execution.";
+const refreshPrefix = "There was a problem refreshing your current auth tokens: ";
+const loginAdvice = "\nPlease run:\n\n  $ gcloud auth login\n\nto obtain new credentials.";
+const accountAdvice = "\n\nIf you have already logged in with a different account, run:\n\n" +
+  "  $ gcloud config set account ACCOUNT\n\nto select an already authenticated account to use.";
+
+function quietChallenge(stderr) {
+  const text = stderr.replaceAll("\r\n", "\n").trim()
+    .replace(/^ERROR: \(gcloud\.[a-z0-9.-]+\) /, "");
+  const message = text.startsWith(refreshPrefix) ? text.slice(refreshPrefix.length) : text;
+  return message === quietFailure || message === quietFailure + loginAdvice ||
+    message === quietFailure + loginAdvice + accountAdvice;
+}
+
 // A generic token-refresh wrapper can contain network errors as well as
 // challenges. Only report an actionable cause when the evidence agrees.
 function failureStatus({ status, error, signal, stderr }) {
   if (!Number.isInteger(status) || status < 1 || error || signal ||
       typeof stderr !== "string" || stderr.includes("\uFFFD")) return "unverified";
+  if (stderr.includes(quietFailure)) {
+    return quietChallenge(stderr) ? "reauthentication_required" : "unverified";
+  }
   const challenge = /\breauth(?:entication)? (?:is )?(?:required|needed)\b/i.test(stderr) ||
     (/\binvalid_grant\b/i.test(stderr) && /\b(?:invalid_rapt|rapt_required)\b/i.test(stderr));
   const transient = /\b(?:server_error|temporarily[ _]unavailable|50[0234] server error)\b/i.test(stderr) ||
