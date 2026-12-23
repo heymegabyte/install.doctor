@@ -1,0 +1,3 @@
+- [x] Demonstrate the failure with GNU date on Darwin.
+- [x] Select syntax by capability and test boundaries, failure and recovery.
+- [x] Compare the reviewed signer bytes, confirm the digest and exercise both tool orders.

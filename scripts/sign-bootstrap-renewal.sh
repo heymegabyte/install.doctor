@@ -22,10 +22,20 @@ value() {
   awk -F= -v key="$key" '$1 == key { sub(/^[^=]*=/, ""); print }' "$manifest_path"
 }
 utc_day() {
-  if [ "$(uname -s)" = Darwin ]; then date -u -r "$1" +%Y%m%d; else date -u -d "@$1" +%Y%m%d; fi
+  local day
+  # GNU date treats -r as a filename, even on macOS with coreutils first.
+  if [[ "$(date -u -d '@0' +%Y%m%d 2>/dev/null)" == 19700101 ]]; then
+    day="$(date -u -d "@$1" +%Y%m%d)" || return 1
+  elif [[ "$(date -u -r 0 +%Y%m%d 2>/dev/null)" == 19700101 ]]; then
+    day="$(date -u -r "$1" +%Y%m%d)" || return 1
+  else
+    return 1
+  fi
+  [[ "$day" =~ ^[0-9]{8}$ ]] || return 1
+  printf '%s\n' "$day"
 }
 
-for dependency in ssh-keygen jq awk cmp find uname; do command -v "$dependency" >/dev/null 2>&1 || { printf '%s is required\n' "$dependency" >&2; exit 69; }; done
+for dependency in ssh-keygen jq awk cmp find date; do command -v "$dependency" >/dev/null 2>&1 || { printf '%s is required\n' "$dependency" >&2; exit 69; }; done
 [ -d "$input_bundle" ] && [ ! -L "$input_bundle" ] || fail 'bundle is not a real directory'
 [ "$(owner "$input_bundle")" -eq "$(id -u)" ] || fail 'bundle has the wrong owner'
 input_mode=$((8#$(mode "$input_bundle"))); (( (input_mode & 022) == 0 )) || fail 'bundle is writable by another user class'

@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  RENEWAL_SIGNER_SCRIPT_SHA256: eed4b33d68d29eb675f03e5fa38e91910ef25df90b2dc186321cd7815dd6944f
+  RENEWAL_SIGNER_SCRIPT_SHA256: 525a871017272ba1a6656bb55dc7d7d0389590f16d605ba66a5807ebc9d2c792
 
 jobs:
   assemble:

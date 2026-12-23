@@ -260,7 +260,7 @@ done
 source_manifest_sha="$(shasum -a 256 "$out/manifest" | awk '{print $1}')"
 renew_created="$((created - created % 86400))"
 renew_expires="$((renew_created + 604800))"
-renew_day="$(date -u -r "$renew_created" +%Y%m%d 2>/dev/null || date -u -d "@$renew_created" +%Y%m%d)"
+renew_day="$(node -p 'new Date(Number(process.argv[1]) * 1000).toISOString().slice(0, 10).replaceAll("-", "")' "$renew_created")"
 renew_id="renew-v1-$renew_day-${source_manifest_sha:0:16}"
 sed -e "s#^release_id=.*#release_id=$renew_id#" \
   -e "s#^created_at=.*#created_at=$renew_created#" -e "s#^expires_at=.*#expires_at=$renew_expires#" \
