@@ -30,12 +30,25 @@ function reviewed(p) {
     names.every(k => typeof p[k] === "string" && label.test(p[k]));
 }
 
+// Check only records used for the decision. Labels, messages and other
+// metadata can legitimately contain words like "error" or "partial".
+function completeRecord(row) {
+  if (!row || typeof row !== "object" || Array.isArray(row) ||
+      (Object.hasOwn(row, "success") && row.success !== true) || row.error != null ||
+      (row.errors != null && (!Array.isArray(row.errors) || row.errors.length !== 0)) ||
+      (Object.hasOwn(row, "statusCode") && row.statusCode !== 200) ||
+      Object.hasOwn(row, "pagination")) return false;
+  for (const key of ["partial", "hasMore", "hasNextPage"]) {
+    if (Object.hasOwn(row, key) && row[key] !== false) return false;
+  }
+  return ["nextCursor", "nextPage", "nextPageToken", "next_page_token"]
+    .every(key => row[key] == null || row[key] === "");
+}
+
 // Each endpoint returns a single reviewed payload. Unknown top-level fields
 // (including continuation hints) require review before accepting evidence.
 function validEnvelope(data, field) {
-  if (!data || typeof data !== "object" || Array.isArray(data) ||
-      (Object.hasOwn(data, "success") && data.success !== true) || data.error != null ||
-      (data.errors != null && (!Array.isArray(data.errors) || data.errors.length !== 0))) return false;
+  if (!completeRecord(data)) return false;
   const allowed = [field, "success", "error", "errors"];
   if (field === "secrets") {
     allowed.push("imports", "totalCount");
@@ -67,9 +80,9 @@ async function read(field, path, token, request, base = endpoint) {
 }
 
 function matchesProject(p, project) {
-  if (project?.id !== p.projectId || project.orgId !== p.organizationId ||
+  if (!completeRecord(project) || project.id !== p.projectId || project.orgId !== p.organizationId ||
       project.name !== p.projectName || !Array.isArray(project.environments)) return false;
-  if (!project.environments.every(env => typeof env?.id === "string" && uuid.test(env.id) &&
+  if (!project.environments.every(env => completeRecord(env) && typeof env.id === "string" && uuid.test(env.id) &&
       typeof env.slug === "string" && env.slug && typeof env.name === "string" && env.name)) return false;
   const candidates = project.environments.filter(env =>
     env.slug.trim().toLowerCase() === "prod" || env.name.trim().toLowerCase() === "production" ||
@@ -87,7 +100,9 @@ function agrees(record, field, expected) {
 }
 
 function matchesSync(p, sync) {
+  if (!completeRecord(sync)) return false;
   const { destinationConfig: target, syncOptions: options } = sync;
+  if (![sync.environment, sync.folder, sync.connection, target, options].every(completeRecord)) return false;
   return sync.id === p.syncId && sync.name === p.syncName && sync.projectId === p.projectId &&
     agrees(sync, "environmentId", p.environmentId) && production(p, sync.environment) && sync.folderId === p.folderId &&
     agrees(sync.folder, "envId", p.environmentId) && agrees(sync.folder, "environmentId", p.environmentId) &&
@@ -154,7 +169,7 @@ export async function verifyWorkerSource(planText, expectedKeys, getSession, req
     let latestEditAt = "";
     const now = Date.now();
     for (const entry of secrets) {
-      if (typeof entry.id !== "string" || !uuid.test(entry.id) || entry.id !== entry._id ||
+      if (!completeRecord(entry) || typeof entry.id !== "string" || !uuid.test(entry.id) || entry.id !== entry._id ||
           seen.has(entry.id) || entry.workspace !== projectId || entry.environment !== "prod" ||
           !agrees(entry, "projectId", projectId) || !agrees(entry, "environmentId", environmentId) ||
           !agrees(entry, "folderId", folderId) || entry.type !== "shared" || entry.secretPath !== "/" || entry.secretValueHidden !== true ||

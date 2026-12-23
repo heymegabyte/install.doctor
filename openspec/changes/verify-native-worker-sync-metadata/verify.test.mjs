@@ -177,3 +177,20 @@ test("reject unsafe paths and preserve nested object scope while parsing duplica
   // New top-level fields require review. Nested metadata remains opaque.
   await check({ second: { secretSync, ...details } });
 });
+
+test("a failed project record stops the direct sync reader before its second request", async () => {
+  await check({ first: { success: true, project: { ...project, error: "private_marker" } }, calls: 1 });
+});
+
+test("a failed sync cannot be certified by its historical success", async () => {
+  await check({ second: { success: true, secretSync: { ...secretSync, success: false } } });
+});
+
+test("valid direct records tolerate opaque metadata and provider messages", async () => {
+  const labels = { success: "false", error: "private_marker", nextPageToken: "unrelated" };
+  await check({
+    first: { project: { ...project, labels } },
+    second: { secretSync: { ...secretSync, metadata: labels, lastSyncMessage: JSON.stringify(labels) } },
+    state: "verified",
+  });
+});

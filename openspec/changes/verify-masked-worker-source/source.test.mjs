@@ -190,3 +190,51 @@ test("timestamps equal to the observation time are valid", async t => {
   await check({ secrets }, { ...result, lastSyncedAt: latestEditAt }, expected, 3,
     { ...secretSync, lastSyncedAt: latestEditAt });
 });
+
+const records = [
+  [0, ["project"]], [0, ["project", "environments", 0]],
+  [1, ["secretSync"]], [1, ["secretSync", "environment"]],
+  [1, ["secretSync", "folder"]], [1, ["secretSync", "connection"]],
+  [1, ["secretSync", "destinationConfig"]], [1, ["secretSync", "syncOptions"]],
+  [2, ["secrets", 0]], [2, ["secrets", 1]],
+];
+
+for (const [stage, path] of records) {
+  test(path.join(".") + " cannot conceal failed or partial evidence inside a successful response", async () => {
+    for (const patch of [
+      { success: false }, { success: 1 }, { success: null }, { error: "private_marker" },
+      { error: false }, { errors: ["private_marker"] }, { errors: {} }, { errors: "" },
+      { statusCode: 403 }, { statusCode: "200" }, { statusCode: 206 },
+      { partial: true }, { partial: 0 }, { hasMore: true }, { hasMore: "false" },
+      { hasNextPage: true }, { nextCursor: "private_marker" }, { nextCursor: false },
+      { nextPage: 2 }, { nextPageToken: "private_marker" }, { next_page_token: 5 }, { pagination: {} },
+    ]) {
+      await inspect(stage, body => {
+        body.success = true;
+        Object.assign(path.reduce((node, key) => node[key], body), patch);
+        return Response.json(body);
+      });
+    }
+  });
+
+  test(path.join(".") + " preserves complete records and opaque metadata", async () => {
+    await inspect(stage, body => {
+      const labels = { success: false, error: "private_marker", hasMore: true, pagination: {} };
+      Object.assign(path.reduce((node, key) => node[key], body), {
+        success: true, error: null, errors: [], statusCode: 200,
+        hasMore: false, hasNextPage: false, partial: false, nextPage: null,
+        nextCursor: "", nextPageToken: "", next_page_token: null,
+        labels, metadata: labels, notes: JSON.stringify(labels),
+      });
+      return Response.json(body);
+    }, result);
+  });
+}
+
+test("another environment with partial evidence can hide a Production alias", async () => {
+  const other = { id: id(9), slug: "dev", name: "Development", hasMore: true };
+  await inspect(0, body => {
+    body.project.environments.push(other);
+    return Response.json(body);
+  });
+});
