@@ -10,7 +10,7 @@ const plan = {
   syncId: id(6), syncName: "example-sync", worker: "example-worker",
 };
 const environment = { id: id(3), name: "Production", slug: "prod" };
-const project = { id: id(2), orgId: id(1), name: plan.projectName, environments: [environment] };
+const project = { id: id(2), orgId: id(1), deletedEnvironments: [], name: plan.projectName, environments: [environment] };
 const lastSyncedAt = "2025-01-01T01:02:03.456Z";
 const secretSync = {
   id: id(6), name: plan.syncName, projectId: id(2), environment,
@@ -193,4 +193,13 @@ test("valid direct records tolerate opaque metadata and provider messages", asyn
     second: { secretSync: { ...secretSync, metadata: labels, lastSyncMessage: JSON.stringify(labels) } },
     state: "verified",
   });
+});
+
+test("stop before sync on absent or contradictory environment lifecycle evidence", async () => {
+  for (const deletedEnvironments of [undefined, {}, null, [null], [{}], [{ id: 123 }], [{ id: "bad" }],
+    [{ id: id(8), success: false }], [{ id: id(3), slug: "old" }]]) {
+    await check({ first: { project: { ...project, deletedEnvironments } }, calls: 1 });
+  }
+  await check({ first: { project: { ...project, deletedEnvironments: [{ id: id(8), slug: "prod" }] } },
+    state: "verified" });
 });

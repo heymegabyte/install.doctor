@@ -29,14 +29,51 @@ export function readInfisicalScope(file) {
   return decode(readFileSync(file));
 }
 
+// Check only records used for the decision. Labels, messages and other
+// metadata can legitimately contain words like "error" or "partial".
+function completeRecord(row) {
+  if (!row || typeof row !== "object" || Array.isArray(row) ||
+      (Object.hasOwn(row, "success") && row.success !== true) || row.error != null ||
+      (row.errors != null && (!Array.isArray(row.errors) || row.errors.length !== 0)) ||
+      (Object.hasOwn(row, "statusCode") && row.statusCode !== 200) ||
+      Object.hasOwn(row, "pagination")) return false;
+  for (const key of ["partial", "hasMore", "hasNextPage"]) {
+    if (Object.hasOwn(row, key) && row[key] !== false) return false;
+  }
+  return ["nextCursor", "nextPage", "nextPageToken", "next_page_token"]
+    .every(key => row[key] == null || row[key] === "");
+}
+
+// Require the exact endpoint payload. The folder API may supply a count,
+// but this check never follows a continuation to establish uniqueness.
+function completeReply(data, field) {
+  if (!completeRecord(data)) return false;
+  const allowed = [field, "success", "error", "errors"];
+  if (field === "folders") {
+    allowed.push("totalCount");
+    if (Object.hasOwn(data, "totalCount") && data.totalCount !== data.folders?.length) return false;
+  }
+  if (!Object.keys(data).every(key => allowed.includes(key))) return false;
+  if (field !== "folders" && !completeRecord(data[field])) return false;
+  if (field === "secret") return true;
+  const rows = field === "folders" ? data.folders : data.project.environments;
+  // uniqueDestination classifies malformed identities as scope mismatches.
+  return !Array.isArray(rows) || rows.every(row =>
+    !row || typeof row !== "object" || Array.isArray(row) || completeRecord(row));
+}
+
 // Never parse the body of a reciprocal denial probe. A 2xx there is
 // unexpected access even if the payload is incomplete or unreadable.
-export async function readInfisicalReply(response, expectRead = true) {
+export async function readInfisicalReply(response, expectRead, field = "secret") {
   const direct = response.redirected === false && !response.headers.has("location") &&
-    !response.headers.has("content-range");
+    !response.headers.has("content-range") && !response.headers.has("link");
   if (!expectRead || !direct || response.status !== 200 || !response.body) {
+    if (!expectRead && response.ok) {
+      // Even if cancellation fails, a successful status contradicts isolation.
+      try { await response.body?.cancel(); } catch {}
+      return { state: "unexpected_access" };
+    }
     await response.body?.cancel();
-    if (!expectRead && response.ok) return { state: "unexpected_access" };
     return { state: direct && response.status === 403 ? "denied" : "unverified" };
   }
   const chunks = [];
@@ -47,11 +84,7 @@ export async function readInfisicalReply(response, expectRead = true) {
     chunks.push(chunk);
   }
   const data = decode(Buffer.concat(chunks));
-  if (!data || typeof data !== "object" || Array.isArray(data) ||
-      (Object.hasOwn(data, "success") && data.success !== true) || data.error != null ||
-      (data.errors != null && (!Array.isArray(data.errors) || data.errors.length !== 0))) {
-    return { state: "unverified" };
-  }
+  if (!completeReply(data, field)) return { state: "unverified" };
   return { state: "read", data };
 }
 
@@ -89,7 +122,7 @@ export async function verifyInfisicalCredentialDestination(plan, trustedOrigin, 
     return { project: "configuration_unverified", environment: "unchecked", folder: "unchecked" };
   }
 
-  async function read(path, query = {}) {
+  async function read(field, path, query = {}) {
     const url = new URL(path, origin);
     url.search = new URLSearchParams(query).toString();
     try {
@@ -99,19 +132,23 @@ export async function verifyInfisicalCredentialDestination(plan, trustedOrigin, 
         redirect: "error",
         signal: AbortSignal.timeout(10_000),
       });
-      return await readInfisicalReply(response);
+      return await readInfisicalReply(response, true, field);
     } catch {
       return { state: "unverified" };
     }
   }
 
-  const projectReply = await read(`/api/v1/projects/${plan.projectId}`);
+  const projectReply = await read("project", `/api/v1/projects/${plan.projectId}`);
   if (projectReply.state !== "read") {
     return { project: projectReply.state, environment: "unchecked", folder: "unchecked" };
   }
   const project = projectReply.data?.project;
   if (project?.id !== plan.projectId || project.orgId !== plan.organizationId) {
     return { project: "scope_mismatch", environment: "unchecked", folder: "unchecked" };
+  }
+  if (!Array.isArray(project.deletedEnvironments) || !project.deletedEnvironments.every(env =>
+      completeRecord(env) && typeof env.id === "string" && id.test(env.id) && env.id !== plan.environmentId)) {
+    return { project: "verified", environment: "unverified", folder: "unchecked" };
   }
   if (!uniqueDestination(project.environments, "slug", plan.environment, plan.environmentId)) {
     return { project: "verified", environment: "scope_mismatch", folder: "unchecked" };
@@ -120,7 +157,7 @@ export async function verifyInfisicalCredentialDestination(plan, trustedOrigin, 
   const path = plan.path.slice(1).split("/");
   const name = path.pop();
   const parents = "/" + path.join("/");
-  const folderReply = await read("/api/v2/folders", {
+  const folderReply = await read("folders", "/api/v2/folders", {
     projectId: plan.projectId, environment: plan.environment, path: parents,
   });
   if (folderReply.state !== "read") {

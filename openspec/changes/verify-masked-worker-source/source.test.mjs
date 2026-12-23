@@ -8,7 +8,7 @@ const plan = {
   syncId: id(6), syncName: "example-sync", worker: "example-worker",
 };
 const environment = { id: id(3), name: "Production", slug: "prod" };
-const project = { id: id(2), orgId: id(1), name: plan.projectName, environments: [environment] };
+const project = { id: id(2), orgId: id(1), deletedEnvironments: [], name: plan.projectName, environments: [environment] };
 const lastSyncedAt = "2025-01-01T01:02:03.456Z";
 const secretSync = {
   id: id(6), name: plan.syncName, projectId: id(2), environment,

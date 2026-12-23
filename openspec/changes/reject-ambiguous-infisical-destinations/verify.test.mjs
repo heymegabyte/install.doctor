@@ -15,7 +15,7 @@ const plan = {
 };
 const env = { slug: "prod", id: "env-1" };
 const folder = { name: "demo", id: "folder-1", envId: "env-1" };
-const project = { id: plan.projectId, orgId: plan.organizationId, environments: [env] };
+const project = { id: plan.projectId, orgId: plan.organizationId, deletedEnvironments: [], environments: [env] };
 const verified = { project: "verified", environment: "verified", folder: "verified" };
 
 async function exercise(first, second, expected) {
@@ -167,7 +167,7 @@ test("destination command reports the reviewed result only", t => {
   const env = { HOME: dir, INFISICAL_METADATA_TOKEN: "fixture", INFISICAL_TRUSTED_ORIGIN: origin };
   for (const code of [0, 1]) {
     const folders = code ? [folder, { ...folder, name: "alias" }] : [folder];
-    const replies = [{ project }, { folders, message: "private-marker" }];
+    const replies = [{ project }, { folders: folders.map(row => ({ ...row, description: "private-marker" })) }];
     writeFileSync(setup, "const replies = " + JSON.stringify(replies) +
       "; globalThis.fetch = async () => Response.json(replies.shift());");
     const result = spawnSync(process.execPath, ["--import", setup, cli, scopeFile], {

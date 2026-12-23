@@ -12,7 +12,7 @@ const plan = {
   folderId: "folder-fixture",
 };
 const token = "synthetic-metadata-token";
-const project = { id: plan.projectId, orgId: plan.organizationId, environments: [{ slug: "prod", id: "env-fixture" }] };
+const project = { id: plan.projectId, orgId: plan.organizationId, deletedEnvironments: [], environments: [{ slug: "prod", id: "env-fixture" }] };
 const folder = { id: plan.folderId, name: "post-vision", envId: plan.environmentId };
 
 function mock(projectReply = project, folders = [folder], folderStatus = 200) {

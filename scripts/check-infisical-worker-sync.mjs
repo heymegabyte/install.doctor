@@ -82,6 +82,8 @@ async function read(field, path, token, request, base = endpoint) {
 function matchesProject(p, project) {
   if (!completeRecord(project) || project.id !== p.projectId || project.orgId !== p.organizationId ||
       project.name !== p.projectName || !Array.isArray(project.environments)) return false;
+  if (!Array.isArray(project.deletedEnvironments) || !project.deletedEnvironments.every(env =>
+      completeRecord(env) && typeof env.id === "string" && uuid.test(env.id) && env.id !== p.environmentId)) return false;
   if (!project.environments.every(env => completeRecord(env) && typeof env.id === "string" && uuid.test(env.id) &&
       typeof env.slug === "string" && env.slug && typeof env.name === "string" && env.name)) return false;
   const candidates = project.environments.filter(env =>

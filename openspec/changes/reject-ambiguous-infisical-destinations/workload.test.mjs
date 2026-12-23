@@ -20,7 +20,7 @@ for (const name of ["target", "control"]) {
     environment: "prod", environmentId: "env-" + name, folderId: "folder-" + name,
     digest: createHash("sha256").update(value).digest("hex"),
   };
-  replies.push({ project: { id: scope.projectId, orgId: "org",
+  replies.push({ project: { id: scope.projectId, orgId: "org", deletedEnvironments: [],
     environments: [{ id: scope.environmentId, slug: "prod" }] } });
   replies.push({ folders: [{ name, id: scope.folderId, envId: scope.environmentId }] });
   bodies.push({ secret: { secretKey: "GOOGLE_CREDENTIAL_SCOPE_CANARY", type: "shared",

@@ -31,7 +31,7 @@ function fixture({ acrossStatus = 403, controlPositiveStatus = 200 } = {}) {
     const token = options.headers.authorization.slice("Bearer ".length);
     calls.push([kind, name, token]);
     if (kind === "project") return Response.json({
-      project: { id: projectId, orgId: scope.organizationId, environments: [{ slug: "prod", id: scope.environmentId }] },
+      project: { id: projectId, orgId: scope.organizationId, deletedEnvironments: [], environments: [{ slug: "prod", id: scope.environmentId }] },
     });
     if (kind === "folder") return Response.json({
       folders: [{ id: scope.folderId, name, envId: scope.environmentId }],
