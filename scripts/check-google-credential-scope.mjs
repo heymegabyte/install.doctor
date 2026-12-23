@@ -103,6 +103,8 @@ function failureStatus({ status, error, signal, stderr }) {
   return challenge ? "reauthentication_required" : "transient_failure";
 }
 
+const reportTimeout = process.argv.length === 4 && process.argv[3] === "--report-timeout";
+
 function readGoogle(plan, args, format) {
   // --account would replace the very property that config list must observe.
   const account = args[0] === "config" ? [] : ["--account", plan.operatorAccount];
@@ -117,6 +119,12 @@ function readGoogle(plan, args, format) {
       CLOUDSDK_CORE_DISABLE_PROMPTS: "1",
     },
   });
+  // Only the child-process result can identify a local timeout. Never use
+  // provider text, elapsed time, or a signal alone as that evidence.
+  if (reportTimeout && result.status === null && result.signal === "SIGKILL" &&
+      result.error?.code === "ETIMEDOUT") {
+    return { status: "unverified", timeoutAt: args[0] };
+  }
   if (result.status !== 0) return { status: failureStatus(result) };
   try {
     return { status: "read", row: parseReply(result.stdout) };
@@ -128,7 +136,7 @@ function readGoogle(plan, args, format) {
 function operatorIssue(plan) {
   const configuration = readGoogle(plan, ["config", "list"], "json(core.account,auth,api_endpoint_overrides)");
   if (configuration.status !== "read") {
-    return { project: configuration.status, serviceAccount: "unchecked" };
+    return { project: configuration.status, serviceAccount: "unchecked", timeoutAt: configuration.timeoutAt };
   }
   const row = configuration.row;
   if (!row || typeof row !== "object" || Array.isArray(row)) {
@@ -153,7 +161,7 @@ function preflight(plan) {
     "json(projectId,projectNumber,parent,lifecycleState)");
   const afterProject = operatorIssue(plan);
   if (afterProject) return afterProject;
-  if (project.status !== "read") return { project: project.status, serviceAccount: "unchecked" };
+  if (project.status !== "read") return { project: project.status, serviceAccount: "unchecked", timeoutAt: project.timeoutAt };
   const observedProject = project.row;
   if (observedProject?.projectId !== plan.projectId || !sameId(observedProject.projectNumber, plan.projectNumber) ||
       observedProject.parent?.type !== plan.parent.type || !sameId(observedProject.parent.id, plan.parent.id) ||
@@ -165,7 +173,7 @@ function preflight(plan) {
     "json(email,uniqueId,projectId,disabled)");
   const afterService = operatorIssue(plan);
   if (afterService) return afterService;
-  if (service.status !== "read") return { project: "verified", serviceAccount: service.status };
+  if (service.status !== "read") return { project: "verified", serviceAccount: service.status, timeoutAt: service.timeoutAt };
   const account = service.row;
   const matches = account?.email === plan.serviceAccount.email &&
     sameId(account.uniqueId, plan.serviceAccount.uniqueId) &&
@@ -241,7 +249,7 @@ function checkBinding(plan, trust, evidence) {
 
 try {
   const mode = process.argv.length === 5 && process.argv[3] === "--federation";
-  if ((!mode && process.argv.length !== 3) || process.env.CLOUDSDK_ACTIVE_CONFIG_NAME) throw new Error();
+  if ((!mode && !reportTimeout && process.argv.length !== 3) || process.env.CLOUDSDK_ACTIVE_CONFIG_NAME) throw new Error();
   const path = process.argv[2];
   const plan = path && parseMetadata(readFileSync(path, "utf8"));
   if (!checkPlan(plan)) throw new Error();

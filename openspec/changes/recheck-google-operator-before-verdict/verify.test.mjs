@@ -37,7 +37,7 @@ syncBuiltinESMExports();
 `;
 
 function check({ configs = [good(stable), good(stable), good(stable)], resource = good(project),
-  account = good(iam), stdin = false, calls = sequence, expected = "verified", service = "unchecked" } = {}) {
+  report = false, timeoutAt, account = good(iam), stdin = false, calls = sequence, expected = "verified", service = "unchecked" } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "profile-check-"));
   try {
     const scope = join(dir, "input.json");
@@ -46,7 +46,7 @@ function check({ configs = [good(stable), good(stable), good(stable)], resource 
     writeFileSync(scope, JSON.stringify(plan));
     writeFileSync(shim, stub);
     const args = stdin ? ["--input-type=module", "-"] : [checker];
-    const result = spawnSync(process.execPath, ["--import", shim, ...args, scope], {
+    const result = spawnSync(process.execPath, ["--import", shim, ...args, scope, ...(report ? ["--report-timeout"] : [])], {
       input: stdin ? readFileSync(checker) : undefined,
       env: {
         PATH: dir, HOME: dir, TRACE: trace,
@@ -56,7 +56,7 @@ function check({ configs = [good(stable), good(stable), good(stable)], resource 
       timeout: 5000, encoding: "utf8",
     });
     assert.equal(result.stderr, "");
-    assert.deepEqual(JSON.parse(result.stdout), { project: expected, serviceAccount: service });
+    assert.deepEqual(JSON.parse(result.stdout), { project: expected, serviceAccount: service, ...(timeoutAt ? { timeoutAt } : {}) });
     assert.equal(result.status, expected === "verified" && service === "verified" ? 0 : 1);
     const log = readFileSync(trace, "utf8").trim().split("\n").map(line => JSON.parse(line));
     assert.deepEqual(log.map(row => row[1]), calls);
@@ -291,5 +291,43 @@ for (const [name, diagnostic] of Object.entries({
 })) {
   test("quiet SDK uncertain " + name, () => check({
     resource: failed(diagnostic), expected: "unverified", calls: sequence.slice(0, 3),
+  }));
+}
+
+const killed = { status: null, signal: "SIGKILL", error: { code: "ETIMEDOUT" }, stderr: "private", stdout: "private" };
+for (const stdin of [false, true]) {
+  const basic = { stdin, report: true, expected: "unverified" };
+  const prefix = stdin ? "stdin" : "standalone";
+  test(prefix + " timeout reporting preserves success", () => check({ stdin, report: true, service: "verified" }));
+  test(prefix + " timeout reporting is optional", () => check({
+    ...basic, report: false, resource: killed, calls: sequence.slice(0, 3),
+  }));
+  test(prefix + " timeout on project read", () => check({
+    ...basic, resource: killed, calls: sequence.slice(0, 3), timeoutAt: "projects",
+  }));
+  test(prefix + " timeout on service account read", () => check({
+    ...basic, account: killed, expected: "verified", service: "unverified", timeoutAt: "iam",
+  }));
+  for (const index of [0, 1, 2]) {
+    const configs = Array(index).fill(good(stable)).concat(killed);
+    test(prefix + " timeout on operator check " + index, () => check({
+      ...basic, configs, calls: sequence.slice(0, index * 2 + 1), timeoutAt: "config",
+    }));
+  }
+  test(prefix + " timeout superseded by operator mismatch", () => check({
+    ...basic, resource: killed, configs: [good(stable), good({ core: { account: "other@example.test" } })],
+    expected: "operator_account_mismatch", calls: sequence.slice(0, 3),
+  }));
+}
+for (const [label, patch] of [
+  ["unrelated error", { error: { code: "ENOBUFS" } }],
+  ["exit code", { status: 1 }],
+  ["wrong signal", { signal: "SIGTERM" }],
+  ["no signal", { signal: null }],
+  ["missing error", { error: null }],
+  ["message alone", { error: null, signal: null, status: 1, stderr: "HTTP 403 forbidden ETIMEDOUT" }],
+]) {
+  test("no local timeout from " + label, () => check({
+    report: true, resource: { ...killed, ...patch }, expected: "unverified", calls: sequence.slice(0, 3),
   }));
 }
