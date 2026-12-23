@@ -39,6 +39,37 @@ actual package, signature database, service state, permissions, and policy befor
 
 ClamAV is installed via the system package manager (`apt`, `dnf`, `pacman`) on Linux and via Homebrew on macOS.
 
+#### Email alerts
+
+The ClamAV configuration includes hooks for daemon detections, FreshClam signature
+update failures, and changes to the macOS quarantine directory. The quarantine
+alert tells you to review the directory. A detection alert includes the signature
+and hostname. Find the affected file in your local scan logs.
+
+1. Verify a sender in SendGrid and create a Mail Send API key for the host.
+   The sender connects to `smtp.sendgrid.net:587` with mandatory STARTTLS and the
+   SMTP username `apikey`.
+2. Create `/etc/clamav/alert-smtp.conf` with a secure editor. Put the verified
+   sender address, recipient address, and API key on three separate,
+   newline-terminated lines, in that order. Use one address per line. Set owner
+   `root`, group to the group shared by the ClamAV service accounts, and mode
+   `0640`. Keep this file outside the chezmoi source and rendered system tree.
+3. Confirm the system installed `/etc/clamav/clamav-email` and that the running
+   services load the managed `VirusEvent` and `OnErrorExecute` directives.
+   Where the installer leaves system files to the host administrator, install
+   the rendered sender as a root-owned executable and merge the directives
+   into the active package configurations. On macOS, also verify the quarantine
+   LaunchDaemon and its `clamav-notification` executable. Reload affected
+   services through the host's service manager.
+4. After authorizing a test email to the configured mailbox, run
+   `sudo -u clamav /etc/clamav/clamav-email freshclam-error` using the actual
+   FreshClam account in place of `clamav` if it differs. Confirm the expected
+   message arrives. Inspect the service logs for skipped or failed alerts.
+
+On upgraded hosts, review and remove the retired `/etc/clamav/.env` and its
+Homebrew symlink if still present. Rotate any old API key that was readable by
+accounts outside the ClamAV service group.
+
 ### Rootkit Detection
 
 [Rkhunter](http://rkhunter.sourceforge.net/) (Rootkit Hunter) is installed on Linux systems to scan for:
