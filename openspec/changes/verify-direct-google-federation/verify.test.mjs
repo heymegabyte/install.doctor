@@ -150,7 +150,7 @@ for (const index of [5, 7, 9]) {
     edit: (_, rows) => { rows[index].stdout = '{"x":3,"x":2}'; }, stop: index + 2, result: "unverified",
   }));
   test("reauth read " + index, () => run({
-    edit: (_, rows) => { rows[index] = { status: 1, stderr: "reauthentication SENTINEL" }; },
+    edit: (_, rows) => { rows[index] = { status: 1, stderr: "reauthentication required SENTINEL" }; },
     stop: index + 2, result: "reauthentication_required",
   }));
 }

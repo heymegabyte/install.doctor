@@ -62,6 +62,23 @@ function checkPlan(plan) {
     exactId(plan.serviceAccount.uniqueId);
 }
 
+// A generic token-refresh wrapper can contain network errors as well as
+// challenges. Only report an actionable cause when the evidence agrees.
+function failureStatus({ status, error, signal, stderr }) {
+  if (!Number.isInteger(status) || status < 1 || error || signal ||
+      typeof stderr !== "string" || stderr.includes("\uFFFD")) return "unverified";
+  const challenge = /\breauth(?:entication)? (?:is )?(?:required|needed)\b/i.test(stderr) ||
+    (/\binvalid_grant\b/i.test(stderr) && /\b(?:invalid_rapt|rapt_required)\b/i.test(stderr));
+  const transient = /\b(?:server_error|temporarily[ _]unavailable|50[0234] server error)\b/i.test(stderr) ||
+    /\bHTTP(?:\/[\d.]+)? (?:error )?(?:429|50[0234])\b/i.test(stderr) ||
+    /\b(?:ETIMEDOUT|timeout|timed out|temporary failure in name resolution|connection (?:reset by peer|refused))\b/i.test(stderr);
+  if (challenge === transient ||
+      /\b(?:permission denied|access_denied|HTTP (?:error )?40[13]|reauth(?:entication)? (?:is )?not (?:required|needed))\b/i.test(stderr)) {
+    return "unverified";
+  }
+  return challenge ? "reauthentication_required" : "transient_failure";
+}
+
 function readGoogle(plan, args, format) {
   // --account would replace the very property that config list must observe.
   const account = args[0] === "config" ? [] : ["--account", plan.operatorAccount];
@@ -76,10 +93,7 @@ function readGoogle(plan, args, format) {
       CLOUDSDK_CORE_DISABLE_PROMPTS: "1",
     },
   });
-  if (result.status !== 0) {
-    const reauth = /reauthentication|refreshing your current auth/i.test(result.stderr ?? "");
-    return { status: reauth ? "reauthentication_required" : "unverified" };
-  }
+  if (result.status !== 0) return { status: failureStatus(result) };
   try {
     return { status: "read", row: parseReply(result.stdout) };
   } catch {

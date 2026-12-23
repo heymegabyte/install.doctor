@@ -165,3 +165,63 @@ test("unexpected arguments and incomplete plans stop before the first operator r
     assert.equal(readFileSync(trace, "utf8"), "");
   }
 });
+
+const refresh = "There was a problem refreshing your current auth tokens: ";
+const failed = stderr => ({ status: 1, stderr });
+for (const [reason, expected] of [
+  ["server_error: temporarily unavailable", "transient_failure"],
+  ["temporarily_unavailable", "transient_failure"],
+  ["HTTP Error 503: Service Unavailable", "transient_failure"],
+  ["503 Server Error", "transient_failure"],
+  ["HTTP/1.1 502 Bad Gateway", "transient_failure"],
+  ["ETIMEDOUT", "transient_failure"],
+  ["Read timed out.", "transient_failure"],
+  ["Temporary failure in name resolution", "transient_failure"],
+  ["Connection reset by peer", "transient_failure"],
+  ["Reauthentication is needed.", "reauthentication_required"],
+  ["reauth is required.", "reauthentication_required"],
+  ["invalid_grant: Bad Request, error_subtype: invalid_rapt", "reauthentication_required"],
+  ["invalid_grant: rapt_required", "reauthentication_required"],
+  ["rapt_required", "unverified"],
+  ["Reauthentication required.\nHTTP 503", "unverified"],
+  ["Connection timed out.\nReauthentication is needed.", "unverified"],
+  ["Reauthentication required. Connection refused.", "unverified"],
+  ["Reauthentication required. Timeout", "unverified"],
+  ["Reauthentication required. HTTP 403", "unverified"],
+  ["Reauthentication not required.", "unverified"],
+  ["Reauthentication required. Permission denied.", "unverified"],
+  ["Reauthentication required.\nReauthentication is not required.", "unverified"],
+  ["invalid_grant", "unverified"],
+  ["reauthentication", "unverified"],
+  ["Please run gcloud auth login.", "unverified"],
+  ["", "unverified"],
+]) {
+  test("refresh diagnostic " + JSON.stringify(reason), () => check({
+    resource: failed(refresh + reason + "\nPRIVATE_MARKER"),
+    expected, calls: sequence.slice(0, 3),
+  }));
+}
+for (const resource of [
+  { status: null, signal: "SIGKILL", stderr: "Reauthentication required." },
+  { ...failed("Reauthentication required."), signal: "SIGKILL" },
+  { ...failed("Reauthentication required."), error: { code: "ENOBUFS" } },
+  { status: 1 }, failed(["Reauthentication required."]), failed("Reauthentication required.\ufffd"),
+]) {
+  test("unusable CLI evidence " + JSON.stringify(resource), () =>
+    check({ resource, expected: "unverified", calls: sequence.slice(0, 3) }));
+}
+test("IAM network failure preserves project evidence without retry", () =>
+  check({ account: failed("HTTP 502"), service: "transient_failure" }));
+test("profile conflict invalidates the interrupted resource diagnosis", () => check({
+  configs: [good(stable), good({ core: { account: "other@example.test" } })],
+  resource: failed("HTTP 503"), expected: "operator_account_mismatch", calls: sequence.slice(0, 3),
+}));
+for (const [message, expected] of [
+  ["Reauthentication required.", "reauthentication_required"],
+  ["server_error: temporarily unavailable", "transient_failure"],
+  ["unclassified cause", "unverified"],
+]) {
+  test("standalone stdin refresh verdict " + expected, () => check({
+    resource: failed(refresh + message), expected, stdin: true, calls: sequence.slice(0, 3),
+  }));
+}
