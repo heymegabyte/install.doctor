@@ -1,5 +1,9 @@
 # Compare the files the operator would actually ship
 
+**Architect:** Codex
+
+**Architect Role:** assigned
+
 Both prior digests match the scripts at f6fee84c. The reviewed changes through 79537e16 try GNU stat before the BSD syntax for mode and owner. Neither script changed thereafter on this main revision. Continue checking each copied script before use in the job. Keep a separate test for source drift that runs without GitHub Actions.
 
 Read one unambiguous top-level environment declaration per signer. Reject a missing value, duplicate, override or mismatch. Hash the tracked script bytes without executing the signer. Never derive a replacement pin as part of release execution. Inspect the diff first. Exercise actual changed bytes and mismatched pins on copies, then replay the original files. Undo this change as a unit if a regression appears. The separate master branch and live channel require their own reconciliation.

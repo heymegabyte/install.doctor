@@ -1,3 +1,7 @@
+**Architect:** Codex
+
+**Architect Role:** assigned
+
 ## Why
 
 The approved production Worker sync uses the environment root. The existing Infisical workload check requires a named folder and a separate workload grant. An operator cannot use that test to verify the native sync. The dashboard also displays a localized timestamp.

@@ -1,3 +1,7 @@
+**Architect:** Codex
+
+**Architect Role:** assigned
+
 ## Why
 
 The Google preflight accepts a rounded numeric provider ID matching a different reviewed decimal string. A synthetic service-account fixture reproduced an incorrect verified result. Exact identity matching is required before access decisions.
