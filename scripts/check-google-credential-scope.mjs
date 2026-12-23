@@ -72,8 +72,13 @@ function failureStatus({ status, error, signal, stderr }) {
   const transient = /\b(?:server_error|temporarily[ _]unavailable|50[0234] server error)\b/i.test(stderr) ||
     /\bHTTP(?:\/[\d.]+)? (?:error )?(?:429|50[0234])\b/i.test(stderr) ||
     /\b(?:ETIMEDOUT|timeout|timed out|temporary failure in name resolution|connection (?:reset by peer|refused))\b/i.test(stderr);
-  if (challenge === transient ||
-      /\b(?:permission denied|access_denied|HTTP (?:error )?40[13]|reauth(?:entication)? (?:is )?not (?:required|needed))\b/i.test(stderr)) {
+  // Match the HTTP status line and client-exception forms without
+  // interpreting arbitrary numeric identifiers as denial evidence.
+  const denied = /\bHTTP(?:\/[\d.]+)?\s+(?:error\s+)?40[13]\b/i.test(stderr) ||
+    /\b40[13]\s+client error\b/i.test(stderr) ||
+    /\b(?:unauthorized|forbidden|permission[ _]denied|access[ _]denied)\b/i.test(stderr);
+  if (challenge === transient || denied ||
+      /\breauth(?:entication)? (?:is )?not (?:required|needed)\b/i.test(stderr)) {
     return "unverified";
   }
   return challenge ? "reauthentication_required" : "transient_failure";

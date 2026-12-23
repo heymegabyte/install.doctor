@@ -225,3 +225,30 @@ for (const [message, expected] of [
     resource: failed(refresh + message), expected, stdin: true, calls: sequence.slice(0, 3),
   }));
 }
+
+for (const reason of [
+  "HTTP/1.1 403 forbidden. Reauthentication is needed.",
+  "403 Client Error: Forbidden. Reauthentication required.",
+  "HTTP/2 401 Unauthorized. Reauthentication required.",
+  "401 Client Error: Unauthorized. Reauthentication is needed.",
+  "Reauthentication required. HTTP/1.1 401",
+  "Reauthentication required. HTTP/2 403",
+  "HTTP Error 401: Reauthentication required.",
+  "HTTP Error 403: Reauthentication required.",
+  "HTTP 401: Reauthentication required.",
+  "401 Client Error: Reauthentication required.",
+  "403 Client Error: Reauthentication required.",
+  "401 Unauthorized: reauth is required.",
+  "403 Forbidden: reauth is required.",
+  "Reauthentication required. PERMISSION_DENIED",
+  "HTTP/2 403. Connection reset by peer.",
+  "401 Client Error. HTTP 503",
+]) {
+  test("mixed denial " + reason, () => check({
+    resource: failed(refresh + reason), expected: "unverified", stdin: true, calls: sequence.slice(0, 3),
+  }));
+}
+test("unrelated numeric identifier does not suppress an explicit challenge", () => check({
+  resource: failed("Request 403: Reauthentication required."), expected: "reauthentication_required",
+  calls: sequence.slice(0, 3),
+}));
