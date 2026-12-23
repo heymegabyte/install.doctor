@@ -1,0 +1,3 @@
+- [x] Reproduce two missed mismatches with the offline test.
+- [x] Verify both static hashes against the signer revisions and correct only those declarations.
+- [x] Exercise negative controls and confirm release, renewal and activation boundaries remain intact.

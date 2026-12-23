@@ -27,6 +27,26 @@ sed -n '/^  sign:/,/^  publish:/p' "$RENEWAL_WORKFLOW" >"$tmp/renew-sign"
 sed -n '/^  publish:/,/^  activate:/p' "$RENEWAL_WORKFLOW" >"$tmp/renew-publish"
 sed -n '/^  activate:/,$p' "$RENEWAL_WORKFLOW" >"$tmp/renew-activate"
 
+# Audit source bytes offline. The protected jobs also verify their copies before use.
+checkSignerPin() {
+  local workflow="$1" key="$2" signer="$3" digest
+  [[ -f "$signer" && ! -L "$signer" ]] || return 1
+  digest="$(shasum -a 256 <"$signer")" || return 1
+  digest="${digest%% *}"
+  [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || return 1
+  awk -v key="$key" -v digest="$digest" '
+    /^[^[:space:]#]/ { global_env = ($0 == "env:") }
+    index($0, key) {
+      if (global_env && $0 == "  " key ": " digest) declared++
+      else if (index($0, "$" key) && index($0, "sha256sum --check --strict")) checked++
+      else unexpected++
+    }
+    END { exit !(declared == 1 && checked == 2 && !unexpected) }
+  ' "$workflow"
+}
+check 'release signer matches the reviewed script' checkSignerPin "$WORKFLOW" SIGNER_SCRIPT_SHA256 "$ROOT/scripts/sign-bootstrap-release.sh"
+check 'renewal signer matches the reviewed script' checkSignerPin "$RENEWAL_WORKFLOW" RENEWAL_SIGNER_SCRIPT_SHA256 "$ROOT/scripts/sign-bootstrap-renewal.sh"
+
 check 'release is manual-only' grep -q '^  workflow_dispatch:' "$WORKFLOW"
 if grep -Eq '^  (push|pull_request|schedule):' "$WORKFLOW"; then fail 'release workflow has an automatic trigger'; else pass 'release workflow has no automatic trigger'; fi
 check 'global token permissions default to none' grep -q '^permissions: {}' "$WORKFLOW"
