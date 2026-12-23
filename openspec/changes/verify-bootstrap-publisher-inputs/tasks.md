@@ -1,0 +1,4 @@
+- [x] Reproduce the missing dependencies and incorrect signer lookup in all three jobs.
+- [x] Share assembly and load the staged publisher without running a command.
+- [x] Verify isolated signer and copy failures, the original workflow suite and rollback.
+- [x] Confirm all five downloaded copies load on the pinned runtime before credential resolution.

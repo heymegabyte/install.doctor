@@ -104,16 +104,9 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          mkdir -p .release-work/publisher/scripts
-          cp packages/control-plane/package.json packages/control-plane/package-lock.json .release-work/publisher/
-          cp packages/control-plane/scripts/publish-release-to-r2.mjs \
-             packages/control-plane/scripts/release-publication.mjs \
-             packages/control-plane/scripts/r2-publication-storage.mjs .release-work/publisher/scripts/
+          bash scripts/assemble-bootstrap-publisher.sh .release-work/publisher
           npm --prefix .release-work/publisher ci --omit=dev --ignore-scripts --no-audit --no-fund
-          jq -er --arg id "$SIGNER_ID" '.signers[$id] | select(type == "string")' \
-            packages/control-plane/src/release-trust.json >.release-work/publisher/release-public-key
-          grep -Eq '^ssh-ed25519 [A-Za-z0-9+/]+={0,3}( [^[:cntrl:]]{1,128})?$' .release-work/publisher/release-public-key
-          chmod 0600 .release-work/publisher/release-public-key
+          (cd .release-work/publisher && node --input-type=module -e 'await import("./scripts/publish-release-to-r2.mjs")')
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         name: Upload sealed unsigned release
         with:
@@ -261,6 +254,10 @@ jobs:
     permissions:
       id-token: write
     steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.22.2
+          package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: bootstrap-release-signed-${{ github.run_id }}
@@ -269,6 +266,8 @@ jobs:
         with:
           name: bootstrap-release-tools-${{ github.run_id }}
           path: release-tools
+      - name: Verify downloaded publisher before resolving credentials
+        run: cd release-tools && node --input-type=module -e 'await import("./scripts/publish-release-to-r2.mjs")'
       - uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
         name: Resolve only immutable release-bucket credentials through GitHub OIDC
         with:

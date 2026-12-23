@@ -129,6 +129,42 @@ check 'renewal activation uses a workflow-bound protected activator' grep -q 'en
 if grep -Eq 'INSTALL_DOCTOR_RELEASE_SIGNING_KEY|publish-release-to-r2\.mjs publish' "$tmp/renew-activate"; then fail 'renewal activator has signing or publication behavior'; else pass 'renewal activator has no signing or publication behavior'; fi
 check 'renewal activation blocks on public signature proof' grep -q 'ssh-keygen -Y verify' "$tmp/renew-activate"
 
+# A green build is insufficient if an isolated publisher cannot load the staged CLI.
+checkPublisherOrder() {
+  local workflow="$1" dest="$2"
+  awk -v dest="$dest" '
+    { sub(/^ +/, "") }
+    $0 == "bash scripts/assemble-bootstrap-publisher.sh " dest { assembled++; first = NR }
+    $0 == "npm --prefix " dest " ci --omit=dev --ignore-scripts --no-audit --no-fund" { installed++; second = NR }
+    $0 == "(cd " dest " && node --input-type=module -e \047await import(\"./scripts/publish-release-to-r2.mjs\")\047)" { loaded++; third = NR }
+    assembled && /uses: actions\/upload-artifact@/ && !upload { upload = NR }
+    END { exit !(assembled == 1 && installed == 1 && loaded == 1 && first < second && second < third && third < upload) }
+  ' "$workflow"
+}
+check 'production loads assembled publisher before upload' checkPublisherOrder "$WORKFLOW" .release-work/publisher
+check 'activation loads assembled publisher before upload' checkPublisherOrder "$ACTIVATION_WORKFLOW" activation-tools
+check 'renewal loads assembled publisher before upload' checkPublisherOrder "$RENEWAL_WORKFLOW" renewal-tools
+
+# Validate the unpacked copy on the same pinned runtime before loading secrets.
+checkPublisherRuntime() {
+  local block="$1" dest="$2"
+  awk -v dest="$dest" '
+    { sub(/^ +/, "") }
+    $0 == "- uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0" { setup = NR }
+    $0 == "node-version: 24.22.2" { version = NR }
+    $0 == "package-manager-cache: false" { noCache = NR }
+    $0 == "path: " dest { download = NR }
+    $0 == "run: cd " dest " && node --input-type=module -e \047await import(\"./scripts/publish-release-to-r2.mjs\")\047" { loaded = NR }
+    /uses: Infisical\/secrets-action@/ && !secrets { secrets = NR }
+    END { exit !(setup && setup < version && version < noCache && noCache < download && download < loaded && loaded < secrets) }
+  ' "$block"
+}
+check 'publisher verifies downloaded tools before credentials' checkPublisherRuntime "$tmp/publish" release-tools
+check 'activator verifies downloaded tools before credentials' checkPublisherRuntime "$tmp/activate" activation-tools
+for phase in prepare publish activate; do
+  check "renewal $phase verifies downloaded tools before credentials" checkPublisherRuntime "$tmp/renew-$phase" renewal-tools
+done
+
 check 'publisher CLI uses release-bucket credentials' grep -q "storageFromEnvironment('INSTALL_DOCTOR_RELEASE_R2')" "$CLI"
 check 'activator CLI uses a distinct channel bucket' grep -q "storageFromEnvironment('INSTALL_DOCTOR_CHANNEL_R2')" "$CLI"
 check 'Worker declares a distinct channel binding' grep -q 'RELEASE_CHANNELS:' "$ENV_SOURCE"
