@@ -1,0 +1,7 @@
+## Decision
+
+Use the exact OR condition in the installed budget-exposure service and keys for company and agent. A second partial index on late receipts alone would depend on bitmap combination with the existing pending index. A full JSON index would amplify writes. The proposed index contains only the unsettled set. A literal predicate or custom plan can use it. Forced generic parameterized plans may still scan and must be measured separately. Leave planner settings unchanged.
+
+Use a session advisory lock, short lock waits and no enclosing transaction around CREATE INDEX CONCURRENTLY. Stop on invalid indexes and treat failed builds as incident recovery. Record ownership through a deterministic index signature. Refuse to drop any object with a differing definition. Compare result counts and status transitions on an isolated PG 17 image. Run EXPLAIN on the live predicate before and after deployment and independently check the real controller path. [Partial indexes](https://www.postgresql.org/docs/17/indexes-partial.html) and [online index creation](https://www.postgresql.org/docs/17/sql-createindex.html) define the constraints.
+
+Review MEG-1789 found the test checked literal index selection but only displayed the prepared plan. Make the sixth prepared execution in the original session a required assertion. Force a generic plan as a negative control and verify rejection using the same predicate. Keep production planner settings unchanged.
