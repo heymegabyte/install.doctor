@@ -16,3 +16,11 @@ The isolated PG 17.11 test used 22,100 synthetic records. With five executions o
 The [PostgreSQL concurrent index procedure](https://www.postgresql.org/docs/17/sql-createindex.html) requires its own statements. The [partial index planner rules](https://www.postgresql.org/docs/17/indexes-partial.html) explain the generic-plan sensitivity. Re-qualify on server upgrades before applying the procedure.
 
 The check requires the named index in the sixth prepared execution and confirms the execution count in the session. It verifies that a forced generic plan is rejected by the same check. These settings affect only the disposable database.
+
+## Recovery after interrupted validation
+
+If a build times out, inspect the specific index, its definition, readiness, validity, table, OID and any siblings in the public catalog. Check current activity, independent DDL ownership and the last backup. A failed build does not authorize a general repair. Keep the originally observed OID in the operator record.
+
+For an independently approved build retained as ready, live and invalid with no sibling, run `bash budget-index.sh recover <observed-oid>`. This explicit operation takes the existing lease and performs a single [online reindex](https://www.postgresql.org/docs/17/sql-reindex.html). PostgreSQL can wait for transactions holding old snapshots. The session allows a 60 second lock wait within the 120 second statement deadline. It never terminates a caller. On any error, check the catalog again before taking further action. Preserve any transient siblings. Do not retry an uncertain operation.
+
+Confirm a changed index OID with identical definition, no transient siblings, valid and ready flags, planner use, live service health and write progress. Use the ordinary check for repeated verification. Recovery deliberately refuses a valid index and a stale OID. The qualified rollback remains available for a valid index. No operator command rewrites catalog flags directly.

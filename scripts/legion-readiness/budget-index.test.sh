@@ -42,6 +42,37 @@ tar -C "$dir" -cf - budget-index.sql | timeout --kill-after=5 180 docker run --r
 SQL
   mustFail control unknown
   control check
+  repair(){ sql -v mode=recover -v "expected_oid=$1" -f /tmp/budget-index.sql; }
+  mustFail repair 1
+  # A snapshot predating the concurrent index build blocks its final validation.
+  PGAPPNAME=hold_for_fixture sql -c "BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT count(*) FROM heartbeat_runs; SELECT pg_sleep(5); ROLLBACK;" >/dev/null &
+  reader=$!
+  ready=0
+  for ((n=0;n<60;n++)); do
+    if [[ $(sql -c "SELECT count(*) FROM pg_stat_activity WHERE application_name=\$\$hold_for_fixture\$\$ AND wait_event=\$\$PgSleep\$\$") == 1 ]]; then ready=1;break;fi
+  done
+  [[ $ready == 1 ]]
+  mustFail control apply
+  wait "$reader"
+  old=$(sql -c "SELECT indexrelid FROM pg_index WHERE indexrelid=to_regclass(\$\$public.heartbeat_runs_legion_exposure_v1\$\$) AND NOT indisvalid AND indisready AND indislive")
+  [[ $old =~ ^[1-9][0-9]*$ ]]
+  mustFail control check
+  mustFail control apply
+  mustFail control rollback
+  mustFail repair "$((old+1))"
+  mustFail repair invalid
+  mustFail control recover
+  sql -c "CREATE INDEX heartbeat_runs_legion_exposure_v1_ccnew ON heartbeat_runs(id)"
+  mustFail repair "$old"
+  sql -c "DROP INDEX public.heartbeat_runs_legion_exposure_v1_ccnew"
+  printf "Interrupted build retained and ordinary mutation refused.\\n"
+  repair "$old"
+  control check
+  new=$(sql -c "SELECT to_regclass(\$\$public.heartbeat_runs_legion_exposure_v1\$\$)::oid")
+  [[ -n $new && $new != "$old" ]]
+  mustFail repair "$new"
+  mustFail repair "$old"
+  printf "Exact concurrent recovery and repeat refusal verified.\\n"
   control apply
   oid=$(sql -c "SELECT to_regclass(\$\$public.heartbeat_runs_legion_exposure_v1\$\$)::oid")
   [[ -n $oid ]]

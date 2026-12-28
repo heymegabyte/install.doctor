@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 # One-shot only. Never trigger a restore, restart or accounting mutation.
 set -euo pipefail
-[[ $# == 1 && $1 =~ ^(check|apply|rollback)$ ]] || exit 64
+if [[ $# == 2 && $1 == recover && $2 =~ ^[1-9][0-9]{0,9}$ ]]; then
+  expected_oid=$2
+elif [[ $# == 1 && $1 =~ ^(check|apply|rollback)$ ]]; then
+  expected_oid=0
+else
+  exit 64
+fi
 [[ $(hostname -s) == legion && $EUID == 1000 && $HOME == /home/ubuntu ]]
 dir=$(cd "$(dirname "$0")" && pwd -P)
 service="$HOME/.paperclip/cli/current/node_modules/@paperclipai/server/dist/services/budget-exposure.js"
@@ -22,4 +28,4 @@ if [[ $1 != check ]]; then
     exit 75
   }
 fi
-docker exec -i "$db" psql -qAtX -U postgres -d paperclip -v ON_ERROR_STOP=1 -v "mode=$1" <"$dir/budget-index.sql"
+docker exec -i "$db" psql -qAtX -U postgres -d paperclip -v ON_ERROR_STOP=1 -v "mode=$1" -v "expected_oid=$expected_oid" <"$dir/budget-index.sql"
