@@ -1,0 +1,4 @@
+- [x] Reproduce the owner mismatch with the unmodified service namespace.
+- [x] Check malformed resolver and system metadata, and compare the complete SSH client policy offline.
+- [x] Verify the candidate twice on Legion and record the rollback path.
+- [ ] Verify the deployed process after safe activation and an approved agent run.
