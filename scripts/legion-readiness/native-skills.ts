@@ -40,10 +40,40 @@ export const pins: Readonly<PinnedFiles> = Object.freeze({
 });
 export const releaseId = digest(JSON.stringify(pins));
 
-export function plan(home: string) {
+// Reviewed web guidance and the OpenSpec 1.16.0 mixed-client verification
+// template with the optional allowed-tools preauthorization omitted.
+interface ReviewedFiles {
+  "json-render-core/SKILL.md": string;
+  "json-render-react/SKILL.md": string;
+  "openspec-verify-change/SKILL.md": string;
+}
+export const guidePins: Readonly<ReviewedFiles> = Object.freeze({
+  "json-render-core/SKILL.md":
+    "e359c39c12a31ac20ea4643e52016f466b66e7a72a3ad20aa308e3a4e2e186e3",
+  "json-render-react/SKILL.md":
+    "86ead9b7a348ce90b8936060afefa397fdec12bcde5f1ea84cf566ec1f1a4bac",
+  "openspec-verify-change/SKILL.md":
+    "b08c987175614a8b2d3616589686dc31087882817f3cf028be0e4c028db4cdfc",
+});
+export const guideId = digest(JSON.stringify(guidePins));
+const guideNames = Object.freeze(
+  Object.keys(guidePins).map((file) => dirname(file)),
+);
+
+function validateSelection(selector?: "guides") {
+  if (selector !== undefined && selector !== "guides")
+    throw new Error("Unknown release");
+}
+
+export function plan(home: string, selector?: "guides") {
+  validateSelection(selector);
+  const guides = selector === "guides";
   const root = join(home, ".local/share/agent-skills-runtime");
-  const release = join(root, "portable", releaseId);
-  const receipt = join(root, "theme-and-apply.receipt");
+  const release = join(root, "portable", guides ? guideId : releaseId);
+  const receipt = join(
+    root,
+    guides ? "guides.receipt" : "theme-and-apply.receipt",
+  );
   const registration = (client: string, skill: string) => {
     const parent = join(home, client, "skills");
     return { parent, slot: join(parent, skill), target: join(release, skill) };
@@ -52,11 +82,15 @@ export function plan(home: string) {
     root,
     release,
     receipt,
-    links: [
-      registration(".agents", "theme-tools"),
-      registration(".claude", "theme-tools"),
-      registration(".config/opencode", "openspec-apply-change"),
-    ],
+    links: guides
+      ? [".agents", ".claude"].flatMap((parent) =>
+          guideNames.map((name) => registration(parent, name)),
+        )
+      : [
+          registration(".agents", "theme-tools"),
+          registration(".claude", "theme-tools"),
+          registration(".config/opencode", "openspec-apply-change"),
+        ],
   };
 }
 
@@ -83,7 +117,27 @@ function present(path: string) {
   return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 }
 
-function verifyPayload(release: string, expected: typeof pins) {
+function checkOtherClients(home: string) {
+  for (const client of [
+    ".config/opencode",
+    ".codex",
+    ".gemini",
+    ".gemini/config",
+    ".gemini/antigravity-cli",
+  ]) {
+    const base = join(home, client, "skills");
+    if (!present(base)) continue;
+    requirePhysical(base, "directory", false);
+    if (guideNames.some((name) => present(join(base, name))))
+      throw new Error("Conflicting client skill");
+  }
+}
+
+function verifyPayload(
+  release: string,
+  fixed: typeof pins | typeof guidePins,
+  expected: typeof pins | typeof guidePins,
+) {
   requirePhysical(release, "directory");
   const tree = (directory: string, names: string[]) => {
     if (
@@ -93,24 +147,31 @@ function verifyPayload(release: string, expected: typeof pins) {
       throw new Error("Unexpected release inventory");
     }
   };
-  tree(release, ["theme-tools", "openspec-apply-change"]);
-  for (const skill of ["theme-tools", "openspec-apply-change"]) {
+  // Only the built-in inventory can select a path. Test fixture digests may
+  // change the expected bytes but cannot supply file names.
+  const files = Object.keys(fixed);
+  const folders = [...new Set(files.map((name) => dirname(name)))];
+  tree(release, folders);
+  for (const skill of folders) {
     const dir = join(release, skill);
     requirePhysical(dir, "directory");
     const prefix = skill + "/";
     tree(
       dir,
-      Object.keys(pins)
+      files
         .filter((key) => key.startsWith(prefix))
         .map((key) => key.slice(prefix.length)),
     );
   }
-  for (const name of Object.keys(pins) as (keyof typeof pins)[]) {
+  const checks = new Map(Object.entries(expected));
+  if (checks.size !== files.length)
+    throw new Error("Unexpected release inventory");
+  for (const name of files) {
     const file = join(release, name);
     requirePhysical(file, "file");
     if (
       lstatSync(file).size > 131072 ||
-      digest(readFileSync(file)) !== expected[name]
+      digest(readFileSync(file)) !== checks.get(name)
     ) {
       throw new Error("Unexpected release digest");
     }
@@ -171,14 +232,15 @@ function withLock<T>(root: string, action: () => T): T {
 
 // A completed receipt can temporarily have two links if the process ended
 // after atomic publication and before the private staging name was removed.
-function stagedTwin(root: string, receipt: string) {
+function stagedTwin(root: string, receipt: string, prefix: string) {
   const live = lstatSync(receipt);
   if (live.nlink === 1) return;
   if (!live.isFile() || live.nlink !== 2) throw new Error("Receipt link drift");
   for (const name of readdirSync(root)) {
     if (
-      !/^\.theme-apply-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.pending$/.test(
-        name,
+      !name.startsWith(prefix) ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.pending$/.test(
+        name.slice(prefix.length),
       )
     )
       continue;
@@ -194,8 +256,13 @@ function stagedTwin(root: string, receipt: string) {
   throw new Error("Receipt has an unrelated hard link");
 }
 
-function publishReceipt(root: string, receipt: string, record: string) {
-  const pending = join(root, ".theme-apply-" + randomUUID() + ".pending");
+function publishReceipt(
+  root: string,
+  receipt: string,
+  record: string,
+  prefix: string,
+) {
+  const pending = join(root, prefix + randomUUID() + ".pending");
   const fd = openSync(pending, "wx", 0o600);
   try {
     try {
@@ -216,20 +283,32 @@ function publishReceipt(root: string, receipt: string, record: string) {
 export function manage(
   home: string,
   mode: "check" | "verify" | "apply" | "rollback",
-  expected: typeof pins = pins,
+  expected?: typeof pins | typeof guidePins,
+  selector?: "guides",
 ) {
-  const { root, receipt, links, release } = plan(home);
+  const { root, receipt, links, release } = plan(home, selector);
+  const guides = selector === "guides";
+  const fixed = guides ? guidePins : pins;
+  const digests = expected ?? fixed;
+  if (realpathSync(home) === "/home/ubuntu" && digests !== fixed)
+    throw new Error("Only pinned releases are permitted here");
+  const prefix = guides ? ".guides-" : ".theme-apply-";
   requirePhysical(root, "directory");
   if (!["check", "verify", "apply", "rollback"].includes(mode))
     throw new Error("Unknown operation");
   return withLock(root, () => {
     requirePhysical(dirname(release), "directory");
-    verifyPayload(release, expected);
+    verifyPayload(release, fixed, digests);
+    if (guides && mode !== "rollback") checkOtherClients(home);
     for (const { parent } of links) requirePhysical(parent, "directory", false);
     const recorded = present(receipt);
     const record =
-      JSON.stringify({ releaseId, digests: expected, links }) + "\n";
-    const twin = recorded ? stagedTwin(root, receipt) : undefined;
+      JSON.stringify({
+        releaseId: guides ? guideId : releaseId,
+        digests,
+        links,
+      }) + "\n";
+    const twin = recorded ? stagedTwin(root, receipt, prefix) : undefined;
     if (recorded) {
       requirePhysical(receipt, "file", true, twin ? 2 : 1);
       if (
@@ -245,12 +324,13 @@ export function manage(
     if (mode === "verify" && (!recorded || initial !== links.length))
       throw new Error("Incomplete registration");
     if (twin && (mode === "apply" || mode === "rollback")) {
-      if (stagedTwin(root, receipt) !== twin)
+      if (stagedTwin(root, receipt, prefix) !== twin)
         throw new Error("Receipt staging changed");
       unlinkSync(twin);
       flushDirectory(root);
     }
-    if (mode === "apply" && !recorded) publishReceipt(root, receipt, record);
+    if (mode === "apply" && !recorded)
+      publishReceipt(root, receipt, record, prefix);
     let changed = 0;
     for (const link of links) {
       const active = linked(link);
@@ -276,16 +356,21 @@ export function manage(
 }
 
 if (import.meta.main) {
-  const [, , mode] = process.argv;
-  if (mode === "id" && process.argv.length === 3) {
-    console.log(releaseId);
+  const [, , mode, selector] = process.argv;
+  if (
+    (selector !== undefined && selector !== "guides") ||
+    process.argv.length > 4
+  )
+    throw new Error("Expected one operation and optional guides selector");
+  const id = selector === "guides" ? guideId : releaseId;
+  if (mode === "id") {
+    console.log(id);
   } else {
     if (
       process.platform !== "linux" ||
       process.getuid?.() !== 1000 ||
       hostname().split(".")[0] !== "legion" ||
       homedir() !== "/home/ubuntu" ||
-      process.argv.length !== 3 ||
       (mode !== "check" &&
         mode !== "verify" &&
         mode !== "apply" &&
@@ -294,6 +379,11 @@ if (import.meta.main) {
       throw new Error(
         "Expected the local Legion operator and one release operation",
       );
-    console.log(JSON.stringify({ releaseId, ...manage(homedir(), mode) }));
+    console.log(
+      JSON.stringify({
+        releaseId: id,
+        ...manage(homedir(), mode, undefined, selector),
+      }),
+    );
   }
 }
