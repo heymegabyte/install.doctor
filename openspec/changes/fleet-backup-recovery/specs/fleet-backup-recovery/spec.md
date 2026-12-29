@@ -132,3 +132,67 @@ Secret-policy and identity changes SHALL deploy to fixtures, then one canary per
 
 - **WHEN** a runtime-class canary fails reload or authorization verification
 - **THEN** its configuration automatically rolls back, the remaining class batch is not admitted, and the previous credential remains recoverable
+
+### Requirement: Routine Restic capture preserves repository history
+
+The generated Install Doctor Restic writer SHALL require a readable initialized repository and compute its retention preview without deleting snapshots or packs.
+
+#### Scenario: The repository is unreadable
+
+- **WHEN** the configured repository is absent, unreachable, or rejects the credentials
+- **THEN** the writer exits before backup and makes no repository initialization or retention mutation
+
+#### Scenario: A scheduled backup succeeds
+
+- **WHEN** the writer completes a backup in the enrolled repository
+- **THEN** it previews retention and runs the integrity check without invoking prune
+
+#### Scenario: A host has an enrolled repository identity
+
+- **WHEN** an enrolled host provides a full expected Restic repository ID
+- **THEN** the writer reads the authenticated repository configuration and requires an exact ID match before making a backup
+- **AND** an invalid or nonmatching ID fails before backup or retention preview
+
+### Requirement: Resume interrupted initial replication
+
+The Syncoid admission planner SHALL distinguish an initial receive
+token from an incremental token. It SHALL verify the dataset pair
+and a real source target snapshot in both cases.
+
+#### Scenario: Initial receive with no completed history
+
+- **WHEN** the inspected token has no base GUID and the receiver has no snapshot or bookmark history
+- **THEN** the planner admits resumption if the remaining identity, encryption and capacity checks pass
+
+#### Scenario: Initial token disagrees with receiver history
+
+- **WHEN** a token without a base GUID is presented for a receiver with existing history
+- **THEN** the planner blocks resumption and preserves receiver contents
+
+### Requirement: Check receiver pool feature compatibility
+
+Before admitting replication, the planner SHALL require evidence of
+the selected send stream's feature requirements and the exact
+receiver pool's feature states. It SHALL require encryption and
+resumable-receive support for an independent replica.
+
+#### Scenario: A required receiver feature is disabled
+
+- **WHEN** a selected stream requires a feature missing or disabled on the receiver
+- **THEN** the planner blocks the transfer and leaves pool feature settings untouched
+
+#### Scenario: Embedded-data stream and encrypted replica
+
+- **WHEN** a selected stream contains embedded blocks and the replica requires native encryption
+- **THEN** the planner blocks the transfer even if the pool exposes the embedded-data feature
+
+### Requirement: Verify forward sender order for incremental resume
+
+The Syncoid admission planner SHALL verify that the exact sender
+target snapshot has a greater sender-local creation transaction group
+than its current base snapshot or bookmark.
+
+#### Scenario: Sender order is missing, equal, or reversed
+
+- **WHEN** the base has no sender creation-order evidence or the target transaction group is at or before the base
+- **THEN** the planner blocks resumption and withholds the token from the transfer plan

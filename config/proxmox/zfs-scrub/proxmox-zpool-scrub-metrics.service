@@ -1,0 +1,11 @@
+[Unit]
+Description=Export completed Proxmox ZFS scrub results to Alloy
+ConditionPathIsDirectory=/var/lib/node_exporter/textfile_collector
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/install-doctor/export-zpool-scrub-metrics
+TimeoutStartSec=20s
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/node_exporter/textfile_collector

@@ -10,9 +10,9 @@ The approved IDs are `1, 5, 7, 9, 15, 16, 18–30`. The original wording and map
 
 | ID | Requirement (preserved title) | Repository implementation | Host deployment / verification |
 |---|---|---|---|
-| A | Prioritize Zen's degraded rpool | Read-only assessment automation and repair gates | Assessed; blocked on recoverable source and SSD/maintenance decision |
+| A | Prioritize Zen's degraded rpool | Read-only assessment automation and repair gates | Independent home restores verified. Current pool state requires authenticated console or wired management. Exact affected-object and SSD decisions remain open. |
 | B | Sanoid, autosnap and scrubbing | Existing policy preserved; capacity deletion removed; discovered-pool timers | Zen Sanoid/scrub schedules observed; restore value unverified |
-| C | Incremental replication and independent backups | Strict destination/encryption policy contract | Not deployed; no authorized destination proven |
+| C | Incremental replication and independent backups | Strict destination/encryption policy contract | Zen home backup independently restored from Wasabi and Cloudflare R2. Applicable ZFS replication and broader host coverage remain open. |
 | D | SOPS, one recovery password, and Infisical | Scoped secret references; target resolver fails closed | Recovery package/password and authorization matrix pending |
 | E | Exclusions and coverage | Separate file/dataset/snapshot/replication exclusion namespaces | Per-host policies pending |
 | F | Send operational and system logs to Loki | Existing Alloy plan remains configuration-only | No per-host Loki query proof yet |
@@ -32,14 +32,14 @@ The approved IDs are `1, 5, 7, 9, 15, 16, 18–30`. The original wording and map
 | N14 | Destination validation | Syncoid and backup admission verify host, dataset/source, capacity, mount, encryption, and production boundaries | Endpoint identity/capacity proof pending |
 | N15 | Restricted replication identities | Restricted Syncoid identities and denial behavior tested in pure admission contracts | Live SSH/delegation denial proof pending |
 | N16 | Retention dependencies | Holds, bookmarks, clone/resume/common-anchor dependencies and divergence refusal are represented and tested | Live retention audit pending |
-| N17 | Independent recovery | Independent destination required by policy | Zen has no proven independent copy |
+| N17 | Independent recovery | Independent destination required by policy | Zen’s protected November 27 home generation restored on an independent receiver from Wasabi and R2. Offline credential recovery remains open. |
 | N18 | Separate writing from deletion | Strict writer/maintenance identity separation and provider-limit reporting tested | Provider restriction proof pending |
 | N19 | Cost controls | Disk, snapshot, backup, egress, API, telemetry, model, and restore forecasts gate sustained work | No new paid service enabled; live estimates pending |
 | N20 | Data verification | Structural, rotating content, full, and client-decryption schedules have separate coverage accounting | Restic/PBS content checks pending |
-| N21 | Restore drills | Restore-test capability and isolated-target step | Representative drills pending |
+| N21 | Restore drills | Restore-test capability and isolated-target step | Zen’s protected OS and boot archives reconstructed and booted in network-isolated UEFI guests directly from Wasabi and Cloudflare R2. Omen’s protected workstation generation restored all three Cloudflare R2 archives. Its separate Coolify restore passed both SQLite integrity checks and the proxy Compose digest. Other representative workloads remain pending. |
 | N22 | Dependency-failure recovery | Requirement recorded | Offline drill pending |
 | N23 | Encrypted recovery package | Public age recovery recipient required | Package creation/unlock proof pending |
-| N24 | Root-pool recovery | Boot, partition, pool and device evidence captured | Zen replacement rehearsal/window pending |
+| N24 | Root-pool recovery | Boot, partition, pool and device evidence captured | Zen’s reconstructed ZFS root passed isolated UEFI boot from both offsite stores. Physical disk diagnosis, replacement or repair, and boot verification remain pending. |
 | N25 | Credential lifecycle | Dual-phase credential rotation verifies consumer reload and rollback before retirement | Enrollment, host revocation, and rebuild recovery pending |
 | N26 | Dashboards | Strict dashboard model covers pool/capacity/backup/replication/verification/restore states including unknown and stale | No live dashboard deployment/query proof |
 | N27 | Actionable alerts | Deduplicated alert state includes host, workload/device, recovery impact, evidence, runbook, heartbeat, and clear flow | Routing proof pending |
@@ -55,4 +55,8 @@ The approved IDs are `1, 5, 7, 9, 15, 16, 18–30`. The original wording and map
 - Assessment safety tests: `scripts/test-fleet-storage-assess.sh`
 - Secret fail-closed check: `scripts/test-get-secret-fail-closed.sh`
 - Material-change design and remaining work: `openspec/changes/fleet-backup-recovery/`
-- Zen outcome and exact blocker: `docs/operations/zen-rpool-recovery.md`
+- Zen repair prerequisites: `docs/operations/zen-rpool-recovery.md`. [Independent offsite home restore evidence](https://github.com/heymegabyte/legion.megabyte.space/blob/70524cd/evidence/2026-11-28-zen-wasabi-home/README.md).
+
+- Zen boot evidence: [Cloudflare R2 recovery rehearsal](https://github.com/heymegabyte/zen.megabyte.space/blob/a9ce9a6/evidence/zen-r2-boot-2026-11-29/README.md). The receiver used its enrolled PBS binding; independent credential recovery remains pending.
+
+- Omen recovery evidence. [Workstation archives](https://github.com/heymegabyte/omen.megabyte.space/blob/618877a/evidence/2026-11-29-r2-home/README.md) and [Coolify archives](https://github.com/heymegabyte/omen.megabyte.space/blob/01edc88/openspec/changes/schedule-omen-coolify-recovery/tasks.md) were restored through the enrolled PBS receiver. Independent credential recovery and application startup remain pending.

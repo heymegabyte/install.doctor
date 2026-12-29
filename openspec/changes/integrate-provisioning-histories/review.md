@@ -1,0 +1,10 @@
+# Provisioning integration decisions
+
+The starting point is main at `f509f8d5`. A branch tip in this record identifies the history considered for integration, including patches already represented by a squash or a later revision.
+
+## Protected release history
+
+- `master` at `7e9df6c6` contributes the provisioning, package reporting, backup, network and recovery updates. Of 59 conflicting paths, 37 match earlier versions on main byte-for-byte. Keep the later revisions for those paths.
+- Combine the cache routing and system service changes with the current local proxy identity checks, asynchronous Cargo cache and credential boundary. Preserve the stricter package checks and machine-bound identity controls on main.
+- Keep production workflow admission and release identity binding on master. Changing these controls needs a separate verified rollout. Keep the protected branch available to existing consumers.
+- The installer passed 660 checks with 12 platform skips. All 249 aid-core checks, the control plane suites, proxy checks, ten host fixtures and five release suites passed. These checks used synthetic data and dry runs. No host or production deployment was performed.

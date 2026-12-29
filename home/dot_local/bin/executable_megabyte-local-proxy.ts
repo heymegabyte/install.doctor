@@ -13,18 +13,20 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
-  readdirSync,
+  lstatSync,
   readFileSync,
   renameSync,
-  rmSync,
   statSync,
   unlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { lstat, readdir, unlink } from "node:fs/promises";
+import { setImmediate as yieldToRequests } from "node:timers/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { pipeline } from "node:stream/promises";
 
 interface ProxyConfiguration {
   readonly host: string;
@@ -67,10 +69,11 @@ interface ProxyTelemetryCounters {
 }
 
 interface RemoteFetchResult {
-  readonly accessSignIn?: true;
   readonly status: number;
   readonly contentType: string;
   readonly body: Buffer;
+  readonly contentRange?: string;
+  readonly accessSignIn?: true;
 }
 
 interface UpstreamCandidate {
@@ -135,7 +138,21 @@ const FORWARDED_CLIENT_HEADERS: readonly string[] = [
 function resolveConfiguration(): ProxyConfiguration {
   const host = process.env.MEGABYTE_LOCAL_PROXY_HOST ?? "127.0.0.1";
   const port = Number.parseInt(process.env.MEGABYTE_LOCAL_PROXY_PORT ?? "4880", 10) || 4880;
-  const nexusBaseUrl = (process.env.MEGABYTE_NEXUS_URL ?? "https://nexus.megabyte.space").replace(/\/+$/, "");
+  if (host !== "127.0.0.1" && host !== "::1") {
+    throw new Error("The package proxy must bind a literal loopback address.");
+  }
+  let nexus: URL;
+  try {
+    nexus = new URL(process.env.MEGABYTE_NEXUS_URL ?? "https://nexus.megabyte.space");
+  } catch {
+    throw new Error("Nexus requires a valid origin URL.");
+  }
+  const localNexus = nexus.hostname === "127.0.0.1" || nexus.hostname === "[::1]";
+  if (nexus.username || nexus.password || nexus.pathname !== "/" || nexus.search || nexus.hash ||
+      !(nexus.protocol === "https:" || (nexus.protocol === "http:" && localNexus))) {
+    throw new Error("Nexus requires a credential-free HTTPS origin or an HTTP loopback origin.");
+  }
+  const nexusBaseUrl = nexus.origin;
   const baseCacheRoot = process.env.MEGABYTE_CACHE_ROOT ?? join(homedir(), ".cache", "megabyte");
   const cacheRootDir = join(baseCacheRoot, "local-proxy");
   const metadataFreshTtlSeconds =
@@ -159,7 +176,7 @@ function resolveConfiguration(): ProxyConfiguration {
   return {
     host,
     port,
-    localBaseUrl: `http://${host}:${port}`,
+    localBaseUrl: `http://${host === "::1" ? "[::1]" : host}:${port}`,
     nexusBaseUrl,
     cacheRootDir,
     blobsDir: join(cacheRootDir, "blobs"),
@@ -171,10 +188,24 @@ function resolveConfiguration(): ProxyConfiguration {
   };
 }
 
-// Capture the startup source once so a later file replacement cannot update
-// the identity of a listener that still runs the previous source.
-const SOURCE_SHA256 = createHash("sha256").update(readFileSync(new URL(import.meta.url))).digest("hex");
 const CONFIG = resolveConfiguration();
+const SOURCE_SHA256 = createHash("sha256").update(readFileSync(new URL(import.meta.url))).digest("hex");
+const npmName = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
+const privateNpmNames = new Set(
+  (process.env.MEGABYTE_NPM_PRIVATE_NAMES ?? "").split(",").map((name) => name.trim()).filter(Boolean),
+);
+for (const name of privateNpmNames) {
+  if (!npmName.test(name)) throw new Error("MEGABYTE_NPM_PRIVATE_NAMES contains an invalid npm name");
+}
+const nexusOnlyNpmScopes = new Set([
+  "@theme-tools", "@theme.tools",
+  ...(process.env.MEGABYTE_NPM_NEXUS_ONLY_SCOPES ?? "").split(",").map((name) => name.trim()).filter(Boolean),
+]);
+for (const scope of nexusOnlyNpmScopes) {
+  if (!/^@[a-z0-9][a-z0-9._~-]*$/.test(scope)) {
+    throw new Error("MEGABYTE_NPM_NEXUS_ONLY_SCOPES contains an invalid npm scope");
+  }
+}
 const START_TIME_SECONDS = Date.now() / 1000;
 
 mkdirSync(CONFIG.blobsDir, { recursive: true });
@@ -258,24 +289,25 @@ function resolveCachePaths(baseDirectory: string, cacheKey: string): { readonly 
   };
 }
 
-function pruneLegacyMetadataBinFiles(): void {
-  try {
-    for (const shard of readdirSync(CONFIG.metadataDir)) {
-      const shardPath = join(CONFIG.metadataDir, shard);
-      let shardFiles: string[];
-      try {
-        shardFiles = readdirSync(shardPath);
-      } catch {
-        continue;
-      }
-      for (const fileName of shardFiles) {
-        if (!fileName.endsWith(".json")) {
-          rmSync(join(shardPath, fileName), { force: true });
-        }
+async function* cacheBlobPaths(directory: string): AsyncGenerator<string> {
+  const shards = await readdir(directory, { withFileTypes: true });
+  for (const shard of shards) {
+    if (!shard.isDirectory() || !/^[a-f0-9]{2}$/.test(shard.name)) {
+      continue;
+    }
+    const shardPath = join(directory, shard.name);
+    const files = await readdir(shardPath, { withFileTypes: true }).catch(() => []);
+    for (const file of files) {
+      if (file.isFile() && file.name.startsWith(shard.name) && /^[a-f0-9]{64}\.bin$/.test(file.name)) {
+        yield join(shardPath, file.name);
       }
     }
-  } catch {
-    // Metadata cleanup is best-effort and never blocks proxy traffic.
+  }
+}
+
+async function pruneLegacyMetadataBinFiles(): Promise<void> {
+  for await (const blobPath of cacheBlobPaths(CONFIG.metadataDir)) {
+    await unlink(blobPath).catch(() => undefined);
   }
 }
 
@@ -295,63 +327,63 @@ function writeAtomically(targetPath: string, payload: Buffer): void {
   }
 }
 
-function pruneBlobCacheIfOverBudget(): void {
-  try {
-    interface BlobFileDescriptor {
-      readonly blobPath: string;
-      readonly headerPath: string;
-      readonly sizeBytes: number;
-      readonly mtimeMs: number;
+async function pruneBlobCacheIfOverBudget(): Promise<void> {
+  const entries = [];
+  let totalBytes = 0;
+  for await (const blobPath of cacheBlobPaths(CONFIG.blobsDir)) {
+    const recorded = await lstat(blobPath).catch(() => undefined);
+    if (recorded?.isFile()) {
+      totalBytes += recorded.size;
+      entries.push({ blobPath, recorded });
     }
-    const entries: BlobFileDescriptor[] = [];
-    let totalBytes = 0;
+  }
+  if (totalBytes <= CONFIG.maxCacheBytes) {
+    return;
+  }
 
-    for (const shard of readdirSync(CONFIG.blobsDir)) {
-      const shardPath = join(CONFIG.blobsDir, shard);
-      let shardFiles: string[];
-      try {
-        shardFiles = readdirSync(shardPath);
-      } catch {
+  const targetBytes = Math.floor(CONFIG.maxCacheBytes * 0.85);
+  entries.sort((a, b) => a.recorded.mtimeMs - b.recorded.mtimeMs);
+  for (const { blobPath, recorded } of entries) {
+    if (totalBytes <= targetBytes) {
+      break;
+    }
+    await yieldToRequests();
+    try {
+      // Keep the revision check and both removals in one event-loop turn.
+      const current = lstatSync(blobPath);
+      if (current.dev !== recorded.dev || current.ino !== recorded.ino ||
+          current.mtimeMs !== recorded.mtimeMs || current.size !== recorded.size) {
         continue;
       }
-      for (const fileName of shardFiles) {
-        if (!fileName.endsWith(".bin")) {
-          continue;
-        }
-        const blobPath = join(shardPath, fileName);
-        try {
-          const st = statSync(blobPath);
-          totalBytes += st.size;
-          entries.push({
-            blobPath,
-            headerPath: blobPath.slice(0, -4) + ".hdr.json",
-            sizeBytes: st.size,
-            mtimeMs: st.mtimeMs,
-          });
-        } catch {
-          // Ignore concurrent unlink.
-        }
-      }
-    }
-
-    if (totalBytes <= CONFIG.maxCacheBytes) {
-      return;
-    }
-
-    const targetBytes = Math.floor(CONFIG.maxCacheBytes * 0.85);
-    entries.sort((a, b) => a.mtimeMs - b.mtimeMs);
-    for (const entry of entries) {
-      if (totalBytes <= targetBytes) {
-        break;
-      }
-      rmSync(entry.blobPath, { force: true });
-      rmSync(entry.headerPath, { force: true });
-      totalBytes -= entry.sizeBytes;
+      unlinkSync(blobPath);
+      totalBytes -= recorded.size;
       COUNTERS.evictions_total += 1;
+      unlinkSync(blobPath.slice(0, -4) + ".hdr.json");
+    } catch {
+      // An entry can disappear while the catalog is being scanned.
     }
-  } catch {
-    // Cache pruning is best-effort and never blocks proxy traffic.
   }
+}
+
+let pruneRunning = false;
+let prunePending = false;
+
+function requestCachePrune(): void {
+  prunePending = true;
+  if (pruneRunning) {
+    return;
+  }
+  pruneRunning = true;
+  void (async () => {
+    try {
+      while (prunePending) {
+        prunePending = false;
+        await pruneBlobCacheIfOverBudget().catch(() => undefined);
+      }
+    } finally {
+      pruneRunning = false;
+    }
+  })();
 }
 
 function rewriteRegistryMetadata(
@@ -465,9 +497,182 @@ function isValidCargoSparseIndexBody(body: Buffer, expectedCrateName: string): b
   return true;
 }
 
+function rewritePrivateNpmMetadata(body: Buffer): Buffer {
+  const nexus = new URL(CONFIG.nexusBaseUrl);
+  const prefix = "/repository/npm-hosted/";
+  function visit(value: unknown): void {
+    if (!value || typeof value !== "object") return;
+    for (const [field, nested] of Object.entries(value)) {
+      if (field !== "tarball" || typeof nested !== "string") {
+        visit(nested);
+        continue;
+      }
+      const target = new URL(nested, nexus);
+      if (target.origin !== nexus.origin || target.username || target.password || !target.pathname.startsWith(prefix)) {
+        throw new Error("Invalid private npm artifact URL");
+      }
+      Object.defineProperty(value, field, { value: CONFIG.localBaseUrl + target.pathname + target.search });
+    }
+  }
+  const document: unknown = JSON.parse(body.toString("utf8"));
+  visit(document);
+  return Buffer.from(JSON.stringify(document));
+}
+
+function isNpmHtml(repositoryName: string, contentType: string | undefined): boolean {
+  return ["npm-group", "npm-proxy", "npm-hosted"].includes(repositoryName) &&
+    /^(?:text\/html|application\/xhtml\+xml)(?:;|$)/i.test(contentType?.trim() ?? "");
+}
+
+function nexusAccessHeaders(
+  target: URL,
+  purpose: "npm" | "public" | "apt",
+): Record<string, string> {
+  const directory = process.env.CREDENTIALS_DIRECTORY;
+  if (!directory || target.origin !== "https://nexus.megabyte.space" ||
+      target.username || target.password || target.hash) return {};
+
+  const path = decodeURIComponent(target.pathname);
+  if (path.includes("%") || path.includes("\\") || path.split("/").some((segment) => segment === "." || segment === "..")) return {};
+  const aptArtifact = /^\/repository\/(apt-ubuntu-proxy|apt-security-proxy)\/(dists|pool)\/(.+)$/.exec(target.pathname);
+  const allowed = purpose === "apt"
+    ? !target.search && aptArtifact?.[3].split("/").every((segment) => /^[a-zA-Z0-9_+.~:-]+$/.test(decodeURIComponent(segment)))
+    : purpose === "npm"
+      ? target.pathname.startsWith("/repository/npm-hosted/")
+      : /^\/repository\/(npm-group|pypi-group)\//.test(target.pathname);
+  if (!allowed) return {};
+
+  const prefix = purpose === "apt" ? "nexus-access" : `nexus-${purpose}-access`;
+  const idFile = join(directory, prefix + "-client-id");
+  const secretFile = join(directory, prefix + "-client-secret");
+  if (!existsSync(idFile) && !existsSync(secretFile)) return {};
+  const id = readFileSync(idFile, "utf8").trim();
+  const secret = readFileSync(secretFile, "utf8").trim();
+  if (!/^[a-zA-Z0-9._-]+$/.test(id) || !/^[a-zA-Z0-9._-]+$/.test(secret)) {
+    throw new Error("Invalid Nexus Access credentials");
+  }
+  return { "CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret };
+}
+
+async function handlePrivateNpm(
+  relativePath: string,
+  req: IncomingMessage,
+  res: ServerResponse,
+  headOnly: boolean,
+): Promise<void> {
+  res.setHeader("Cache-Control", "no-store");
+  const authorization = req.headers.authorization;
+  if (!authorization) {
+    sendBufferResponse(res, 401, "text/plain", Buffer.from("Private npm credentials required\n"), "PRIVATE-NEXUS", headOnly);
+    return;
+  }
+
+  const abort = new AbortController();
+  const cancelOnClose = () => { if (!res.writableFinished) abort.abort(); };
+  res.once("close", cancelOnClose);
+  try {
+    const target = new URL(CONFIG.nexusBaseUrl + "/repository/npm-hosted/" + relativePath);
+    const archive = target.pathname.endsWith(".tgz");
+    const range = archive && !headOnly ? req.headers.range : undefined;
+    if (range && !/^bytes=(?:[0-9]+-[0-9]*|-[0-9]+)$/.test(range)) {
+      sendBufferResponse(res, 400, "text/plain", Buffer.from("Expected one byte range\n"), "PRIVATE-NEXUS", false);
+      return;
+    }
+    const headers = {
+      authorization,
+      accept: req.headers.accept ?? "application/json",
+      // Fetch already requests identity encoding for byte ranges.
+      ...(!range && archive ? { "accept-encoding": "identity" } : {}),
+      ...nexusAccessHeaders(target, "npm"),
+      ...(range ? { range, ...(req.headers["if-range"] ? { "if-range": req.headers["if-range"] } : {}) } : {}),
+    };
+    const remote = await fetch(target, {
+      method: headOnly ? "HEAD" : "GET",
+      headers,
+      redirect: "error",
+      signal: AbortSignal.any([abort.signal, AbortSignal.timeout(CONFIG.upstreamTimeoutMs)]),
+    });
+    const contentType = remote.headers.get("content-type") ?? "application/octet-stream";
+    const encoding = remote.headers.get("content-encoding");
+    if (remote.ok && isNpmHtml("npm-hosted", contentType)) {
+      await remote.body?.cancel();
+      throw new Error("Unexpected HTML from private npm origin");
+    }
+    const challenge = remote.headers.get("www-authenticate");
+    if (remote.status === 401 && challenge) res.setHeader("WWW-Authenticate", challenge);
+    const reportedLength = remote.headers.get("content-length");
+    const length = reportedLength && /^[0-9]+$/.test(reportedLength) ? reportedLength : undefined;
+    const baseHeaders = {
+      "Content-Type": contentType,
+      "X-Megabyte-Cache": "PRIVATE-NEXUS",
+      Connection: "close",
+    };
+    if (headOnly) {
+      res.writeHead(remote.status, {
+        ...baseHeaders,
+        ...(!/json/i.test(contentType) && length && (!encoding || encoding === "identity") ?
+          { "Content-Length": length } : {}),
+      });
+      res.end();
+      return;
+    }
+    const contentRange = remote.headers.get("content-range") ?? "";
+    if (archive && remote.ok) {
+      const partial = /^bytes ([0-9]+)-([0-9]+)\/([0-9]+)$/.exec(contentRange);
+      const [start, end, size] = (partial?.slice(1) ?? []).map(Number);
+      const [requestedStart, requestedEnd] = range?.slice("bytes=".length).split("-") ?? [];
+      const expectedStart = requestedStart === "" ? Math.max(size - Number(requestedEnd), 0) : Number(requestedStart);
+      const expectedEnd = requestedStart === "" || requestedEnd === "" ?
+        size - 1 : Math.min(Number(requestedEnd), size - 1);
+      const validPartial = range && partial && [start, end, size].every(Number.isSafeInteger) &&
+        start === expectedStart && end === expectedEnd && start <= end && end < size &&
+        (!length || Number(length) === end - start + 1);
+      if (!remote.body || (encoding && encoding !== "identity") ||
+          (remote.status !== 200 && !(remote.status === 206 && validPartial))) {
+        await remote.body?.cancel();
+        throw new Error("Unexpected private npm artifact response");
+      }
+      res.writeHead(remote.status, {
+        ...baseHeaders,
+        ...(length ? { "Content-Length": length } : {}),
+        ...(remote.status === 206 ? { "Content-Range": contentRange } : {}),
+        ...(remote.headers.get("accept-ranges") === "bytes" ? { "Accept-Ranges": "bytes" } : {}),
+      });
+      await pipeline(remote.body, res);
+      return;
+    }
+    const chunks: Uint8Array[] = [];
+    let bytes = 0;
+    if (remote.body) {
+      const reader = remote.body.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > 16 * 1024 * 1024) {
+          await reader.cancel();
+          throw new Error("Private npm metadata exceeded the response limit");
+        }
+        chunks.push(value);
+      }
+    }
+    const payload = Buffer.concat(chunks, bytes);
+    const body = remote.ok && /json/i.test(contentType) ? rewritePrivateNpmMetadata(payload) : payload;
+    const unsatisfiedRange = remote.status === 416 && range && /^bytes \*\/[0-9]+$/.test(contentRange);
+    sendBufferResponse(res, remote.status, contentType, body, "PRIVATE-NEXUS", false,
+      unsatisfiedRange ? contentRange : undefined);
+  } catch {
+    if (res.headersSent) res.destroy();
+    else sendBufferResponse(res, 502, "text/plain", Buffer.from("Private npm origin unavailable\n"), "PRIVATE-NEXUS", headOnly);
+  } finally {
+    res.off("close", cancelOnClose);
+  }
+}
+
 async function fetchUpstreamArtifact(
   targetUrl: string,
   incomingHeaders: IncomingMessage["headers"],
+  range?: string,
   stripConditionalValidators = false,
 ): Promise<RemoteFetchResult> {
   const headers: Record<string, string> = {
@@ -486,18 +691,30 @@ async function fetchUpstreamArtifact(
     delete headers["if-none-match"];
     delete headers["if-modified-since"];
   }
+  if (range) {
+    headers.range = range;
+    headers["accept-encoding"] = "identity";
+    if (incomingHeaders["if-range"]) headers["if-range"] = incomingHeaders["if-range"];
+  }
+  const target = new URL(targetUrl);
+  const accessHeaders = { ...nexusAccessHeaders(target, "public"), ...nexusAccessHeaders(target, "apt") };
   const response = await fetch(targetUrl, {
     method: "GET",
-    headers,
-    redirect: "follow",
+    headers: { ...headers, ...accessHeaders },
+    redirect: Object.keys(accessHeaders).length ? "error" : "follow",
     signal: AbortSignal.timeout(CONFIG.upstreamTimeoutMs),
   });
-  if (response.redirected && response.url) {
-    const finalUrl = new URL(response.url);
-    if (finalUrl.hostname.endsWith(".cloudflareaccess.com") &&
-        finalUrl.pathname.startsWith("/cdn-cgi/access/login/")) {
+  if (response.redirected) {
+    const destination = new URL(response.url);
+    if (destination.hostname.endsWith(".cloudflareaccess.com") &&
+        destination.pathname.startsWith("/cdn-cgi/access/login/")) {
       await response.body?.cancel();
-      return { accessSignIn: true, status: 502, contentType: "text/plain", body: Buffer.alloc(0) };
+      return {
+        status: 401,
+        accessSignIn: true,
+        contentType: "text/plain",
+        body: Buffer.from("Package repository requires machine authentication\n"),
+      };
     }
   }
   const arrayBuffer = await response.arrayBuffer();
@@ -505,6 +722,7 @@ async function fetchUpstreamArtifact(
     status: response.status,
     contentType: response.headers.get("content-type") ?? "application/octet-stream",
     body: Buffer.from(arrayBuffer),
+    contentRange: response.headers.get("content-range") ?? undefined,
   };
 }
 
@@ -515,6 +733,7 @@ function sendBufferResponse(
   body: Buffer,
   cacheHeader: string,
   headOnly: boolean,
+  contentRange?: string,
 ): void {
   if (res.destroyed || res.writableEnded) {
     return;
@@ -523,6 +742,7 @@ function sendBufferResponse(
     "Content-Type": contentType,
     "Content-Length": String(body.byteLength),
     "X-Megabyte-Cache": cacheHeader,
+    ...(contentRange ? { "Content-Range": contentRange } : {}),
     Connection: "close",
   });
   if (headOnly || body.byteLength === 0) {
@@ -749,35 +969,112 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
   }
 
   const cargoSparseCrateName = cargoSparseIndexCrateName(repositoryName, relativePath);
+  let nexusOnlyNpmScope = false;
+  if (["npm-group", "npm-proxy", "npm-hosted"].includes(repositoryName)) {
+    let path: string;
+    try {
+      path = decodeURIComponent(relativePath.split("?", 1)[0] ?? "");
+    } catch {
+      sendBufferResponse(res, 400, "text/plain", Buffer.from("Invalid npm URL\n"), "MISS-ERROR", headOnly);
+      return;
+    }
+    const segments = path.split("/");
+    if (/[\\%?#\x00-\x20\x7f]/.test(path) ||
+      path.includes("//") || path.startsWith("/") ||
+      segments.some((part) => part === "." || part === "..")) {
+      sendBufferResponse(res, 400, "text/plain", Buffer.from("Invalid npm URL\n"), "MISS-ERROR", headOnly);
+      return;
+    }
+    const depth = segments[0]?.startsWith("@") ? 2 : 1;
+    const packageName = segments.slice(0, depth).join("/").toLowerCase();
+    nexusOnlyNpmScope = depth === 2 && nexusOnlyNpmScopes.has(segments[0]?.toLowerCase() ?? "");
+    if (repositoryName === "npm-hosted" || privateNpmNames.has(packageName)) {
+      await handlePrivateNpm(relativePath, req, res, headOnly);
+      return;
+    }
+  }
 
   const acceptHeader = typeof req.headers.accept === "string" ? req.headers.accept : "";
   const acceptDiscriminator =
     repositoryName.includes("npm") || repositoryName.includes("pypi") ? acceptHeader : "";
-  const nexusOnlyNpmScope = (repositoryName === "npm-group" || repositoryName === "npm-proxy") &&
-    /^(?:@|%40)theme(?:-tools|\.tools)(?:\/|%2f)/i.test(relativePath);
   const cacheKey = `${repositoryName}/${relativePath}|accept=${acceptDiscriminator}`;
   const immutable = isImmutableArtifact(repositoryName, relativePath);
-  const npmRepository = repositoryName === "npm-group" || repositoryName === "npm-proxy";
-  const hasInvalidArtifactType = (contentType: string | undefined) =>
-    npmRepository && contentType?.split(";", 1)[0]?.trim().toLowerCase() === "text/html";
+  const debArtifact = repositoryName.startsWith("apt-") && (relativePath.split("?", 1)[0] ?? "").endsWith(".deb");
+  const hasExpectedFormat = (body: Buffer): boolean =>
+    !debArtifact || body.subarray(0, 8).equals(Buffer.from("!<arch>\n"));
   const { blobPath, headerPath } = resolveCachePaths(
     immutable ? CONFIG.blobsDir : CONFIG.metadataDir,
     cacheKey,
   );
+  const range = debArtifact && !headOnly ? req.headers.range : undefined;
+  if (range !== undefined) {
+    const requested = /^bytes=(?:([0-9]+)-([0-9]*)|-([0-9]+))$/.exec(range);
+    if (!requested) {
+      sendBufferResponse(res, 400, "text/plain", Buffer.from("Expected one byte range\n"), "MISS", false);
+      return;
+    }
+
+    if (req.headers["if-range"] === undefined && existsSync(blobPath) && existsSync(headerPath)) {
+      let archive: Buffer | undefined;
+      try {
+        const candidate = readFileSync(blobPath);
+        if (hasExpectedFormat(candidate)) archive = candidate;
+      } catch {
+        // Try the origin if the cached archive became unreadable.
+      }
+      if (archive) {
+        const length = archive.byteLength;
+        const suffix = requested[3];
+        const start = suffix === undefined ? Number(requested[1]) : Math.max(0, length - Number(suffix));
+        const end = suffix === undefined && requested[2] ? Math.min(Number(requested[2]), length - 1) : length - 1;
+        if (start > end) {
+          sendBufferResponse(res, 416, "text/plain", Buffer.alloc(0), "HIT-LOCAL", false, `bytes */${length}`);
+          return;
+        }
+        const part = archive.subarray(start, end + 1);
+        recordProxyOutcome("HIT-LOCAL", repositoryName, part.byteLength);
+        sendBufferResponse(res, 206, "application/x-debian-package", part, "HIT-LOCAL", false, `bytes ${start}-${end}/${length}`);
+        return;
+      }
+    }
+    try {
+      const remote = await fetchUpstreamArtifact(
+        `${CONFIG.nexusBaseUrl}/repository/${repositoryName}/${relativePath}`,
+        req.headers,
+        range,
+      );
+      const contentRange = remote.contentRange;
+      const partial = contentRange && /^bytes ([0-9]+)-([0-9]+)\/([0-9]+)$/.exec(contentRange);
+      const partialLength = partial && Number(partial[2]) - Number(partial[1]) + 1;
+      const validPartial = remote.status === 206 && partialLength === remote.body.length;
+      const unsatisfiable = remote.status === 416 && /^bytes \*\/[0-9]+$/.test(contentRange ?? "");
+      if (validPartial || unsatisfiable || (remote.status === 200 && hasExpectedFormat(remote.body))) {
+        sendBufferResponse(res, remote.status, remote.contentType, remote.body, "BYPASS-RANGE", false, contentRange);
+        return;
+      }
+      if (remote.status === 401 || remote.status === 403) {
+        sendBufferResponse(res, remote.status, "text/plain", Buffer.from("Package repository authorization failed\n"), "MISS-ERROR", false);
+        return;
+      }
+    } catch {
+      // Preserve the client's configured fallback on a failed range fetch.
+    }
+    sendBufferResponse(res, 502, "text/plain", Buffer.from("Package range response unavailable\n"), "MISS-ERROR", false);
+    return;
+  }
 
   if (existsSync(blobPath) && existsSync(headerPath)) {
     try {
       const metadata = JSON.parse(readFileSync(headerPath, "utf8")) as CacheEntryMetadata;
-      if (hasInvalidArtifactType(metadata.content_type)) {
-        throw new Error("Cached npm response has an HTML content type");
-      }
+      if (isNpmHtml(repositoryName, metadata.content_type)) throw new Error("Cached npm HTML response");
       const nowSeconds = Date.now() / 1000;
       if ((!nexusOnlyNpmScope || metadata.source === "MISS-VIA-NEXUS") &&
-        (immutable || nowSeconds - metadata.ts < CONFIG.metadataFreshTtlSeconds)) {
+          (immutable || nowSeconds - metadata.ts < CONFIG.metadataFreshTtlSeconds)) {
         const cachedPayload = readFileSync(blobPath);
         if (cargoSparseCrateName !== null && !isValidCargoSparseIndexBody(cachedPayload, cargoSparseCrateName)) {
           throw new Error("Invalid cached Cargo sparse-index entry");
         }
+        if (!hasExpectedFormat(cachedPayload)) throw new Error("Invalid cached Debian archive");
         if (immutable) {
           const nowDate = new Date();
           try {
@@ -820,6 +1117,7 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
 
   let lastStatus = 502;
   let lastBody = Buffer.from("Bad Gateway\n", "utf8");
+
   let lastMissingStatus: number | null = null;
   let lastMissingBody = Buffer.alloc(0);
 
@@ -828,6 +1126,7 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
       const remote = await fetchUpstreamArtifact(
         candidate.targetUrl,
         req.headers,
+        undefined,
         cargoSparseCrateName !== null,
       );
       if (nexusOnlyNpmScope && candidate.tag === "MISS-VIA-NEXUS" &&
@@ -836,8 +1135,9 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
         lastBody = Buffer.from("Private npm registry authentication required. Use the approved Nexus credential route.\n", "utf8");
         continue;
       }
-      if (remote.status === 200 && hasInvalidArtifactType(remote.contentType)) continue;
+      if (remote.status === 200 && !hasExpectedFormat(remote.body)) continue;
       if (remote.status === 200) {
+        if (isNpmHtml(repositoryName, remote.contentType)) continue;
         if (cargoSparseCrateName !== null && !isValidCargoSparseIndexBody(remote.body, cargoSparseCrateName)) {
           lastStatus = 502;
           lastBody = Buffer.from("Bad Gateway\n", "utf8");
@@ -860,7 +1160,7 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
           writesSinceLastPrune += 1;
           if (writesSinceLastPrune >= 25) {
             writesSinceLastPrune = 0;
-            pruneBlobCacheIfOverBudget();
+            requestCachePrune();
           }
         }
         recordProxyOutcome(candidate.tag, repositoryName, rewrittenPayload.byteLength);
@@ -894,16 +1194,15 @@ async function handleProxyRequest(req: IncomingMessage, res: ServerResponse): Pr
   if (existsSync(blobPath) && existsSync(headerPath)) {
     try {
       const metadata = JSON.parse(readFileSync(headerPath, "utf8")) as CacheEntryMetadata;
-      if (hasInvalidArtifactType(metadata.content_type)) {
-        throw new Error("Cached npm response has an HTML content type");
-      }
+      if (isNpmHtml(repositoryName, metadata.content_type)) throw new Error("Cached npm HTML response");
       if (nexusOnlyNpmScope && metadata.source !== "MISS-VIA-NEXUS") {
-        throw new Error("First-party npm cache entry has no Nexus provenance");
+        throw new Error("Nexus-only npm cache entry has no Nexus provenance");
       }
       const stalePayload = readFileSync(blobPath);
       if (cargoSparseCrateName !== null && !isValidCargoSparseIndexBody(stalePayload, cargoSparseCrateName)) {
         throw new Error("Invalid stale Cargo sparse-index entry");
       }
+      if (!hasExpectedFormat(stalePayload)) throw new Error("Invalid stale Debian archive");
       recordProxyOutcome("HIT-LOCAL-STALE", repositoryName, stalePayload.byteLength);
       sendBufferResponse(
         res,
@@ -928,6 +1227,6 @@ const server = createServer((req, res) => {
 });
 
 server.listen(CONFIG.port, CONFIG.host, () => {
-  pruneLegacyMetadataBinFiles();
-  pruneBlobCacheIfOverBudget();
+  void pruneLegacyMetadataBinFiles().catch(() => undefined);
+  requestCachePrune();
 });

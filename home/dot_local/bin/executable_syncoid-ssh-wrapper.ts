@@ -4,13 +4,13 @@
  *
  * Parses SSH_ORIGINAL_COMMAND using POSIX shell quoting rules, rejects shell
  * expansion, redirections, paths, and write subcommands, and executes allowlisted
- * read-only `zfs`/`zpool` pipelines directly without invoking `/bin/sh`.
+ * ZFS reads and streams for the dataset pinned by the forced-command entry.
+ * A resume token must resolve to a snapshot and base in that same dataset.
  */
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 
 const READ_ONLY_ZFS = new Set(["get", "holds", "list", "send"]);
-const READ_ONLY_ZPOOL = new Set(["get", "list", "status"]);
 const ALLOWLISTED_FILTERS = new Set(["lzop", "mbuffer", "pv", "zstd"]);
 const FORBIDDEN_TOKENS = new Set([";", "&&", "||", ">", ">>", "<", "<<", "&"]);
 
@@ -90,7 +90,61 @@ function splitPosixQuotes(raw: string): string[] {
   return tokens;
 }
 
-function validateSegment(args: readonly string[], position: number, total: number): void {
+function validateFilter(executable: string, args: readonly string[]): void {
+  const options = args.join(" ");
+  const allowed = executable === "lzop" ? options === "" || options === "-c"
+    : executable === "zstd" ? /^-(3|19)$/.test(options)
+    : executable === "mbuffer" ? options === "-q -s 128k -m 16M"
+    : /^-p -t -e -r -b -s [0-9]{1,16}$/.test(options);
+  if (!allowed) rejectCommand("filter options are outside the streaming profile");
+}
+
+function inspectZfs(executable: string, args: readonly string[]): string {
+  try {
+    return execFileSync(executable, args, {
+      encoding: "utf8",
+      timeout: 3_000,
+      maxBuffer: 64 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { PATH: process.env.PATH ?? "/usr/sbin:/usr/bin:/sbin:/bin", LC_ALL: "C" },
+    });
+  } catch {
+    rejectCommand("could not validate the resume token");
+  }
+}
+
+function validateResume(token: string, dataset: string): void {
+  if (!/^[0-9]+-[a-f0-9]+-[a-f0-9]+-[a-f0-9]+$/.test(token)) {
+    rejectCommand("invalid resume token");
+  }
+  const details = inspectZfs("zstream", ["token", token]);
+  const names = [...details.matchAll(/^\s*toname: '([^']+)'$/gm)];
+  const targets = [...details.matchAll(/^\s*toguid: ([0-9]{1,20})$/gm)];
+  const bases = [...details.matchAll(/^\s*fromguid: ([0-9]{1,20})$/gm)];
+  const snapshot = names[0]?.[1] ?? "";
+  const targetGuid = targets[0]?.[1] ?? "";
+  const baseGuid = bases[0]?.[1] ?? "0";
+  if (names.length !== 1 || targets.length !== 1 || bases.length > 1 ||
+      !snapshot.startsWith(dataset + "@") || !/^[A-Za-z0-9_.:-]+$/.test(snapshot.slice(dataset.length + 1))) {
+    rejectCommand("resume target is outside the pinned source");
+  }
+  const target = inspectZfs("zfs", ["get", "-Hp", "-o", "property,value", "guid,createtxg", snapshot]);
+  const targetTxg = /^guid\t([0-9]{1,20})\ncreatetxg\t([0-9]{1,20})\n?$/.exec(target);
+  if (!targetTxg || targetTxg[1] !== targetGuid) rejectCommand("resume target identity or order could not be verified");
+  if (baseGuid === "0") return;
+  const entries = inspectZfs("zfs", ["list", "-Hp", "-d", "1", "-o", "name,guid,createtxg", "-t", "snapshot,bookmark", dataset]);
+  const matches = entries.trim().split("\n").map(entry => entry.split("\t")).filter(([name, guid]) => {
+    return guid === baseGuid && name && (name.startsWith(dataset + "@") || name.startsWith(dataset + "#"));
+  });
+  if (matches.length === 0) rejectCommand("resume base is outside the pinned source");
+  const baseOrder = matches[0]?.[2] ?? "";
+  if (!/^[0-9]{1,20}$/.test(baseOrder) || matches.some(row => row.length !== 3 || row[2] !== baseOrder) ||
+      BigInt(baseOrder) >= BigInt(targetTxg[2] ?? "")) {
+    rejectCommand("resume target is not provably newer than the pinned base");
+  }
+}
+
+function validateSegment(args: readonly string[], position: number, total: number, dataset: string): void {
   if (args.length === 0) {
     rejectCommand("empty pipeline segment");
   }
@@ -109,12 +163,38 @@ function validateSegment(args: readonly string[], position: number, total: numbe
     ) {
       rejectCommand("output and raw-file options are not allowed");
     }
-    return;
-  }
-  if (executable === "zpool") {
-    const subcommand = args[1] ?? "";
-    if (total !== 1 || args.length < 2 || !READ_ONLY_ZPOOL.has(subcommand)) {
-      rejectCommand("unauthorized zpool operation");
+    const rest = args.slice(2);
+    const resume = rest.indexOf("-t");
+    if (subcommand === "send" && resume >= 0 && resume === rest.length - 2 &&
+        rest.slice(0, resume).every((flag) => /^-[nvpPeV]+$/.test(flag))) {
+      validateResume(rest[resume + 1] ?? "", dataset);
+      return;
+    }
+    const resource = rest.at(-1) ?? "";
+    const flags = rest.slice(0, -1).join(" ");
+    const namedSnapshot = (operand: string) =>
+      operand.startsWith(dataset + "@") &&
+      /^[A-Za-z0-9_.:-]+$/.test(operand.slice(dataset.length + 1));
+    const snapshotOrBookmark = (operand: string) =>
+      namedSnapshot(operand) ||
+      (operand.startsWith(dataset + "#") && /^[A-Za-z0-9_.:-]+$/.test(operand.slice(dataset.length + 1)));
+
+    let allowed = false;
+    if (subcommand === "list") {
+      allowed = resource === dataset && flags === "-H -o name";
+    } else if (subcommand === "get") {
+      allowed = resource === dataset &&
+        /^(?:-H (?:type|recordsize|syncoid:sync|-p used)|-Hpd 1 (?:type,guid,creation|-t (?:snapshot|bookmark) guid,creation))$/.test(flags);
+    } else if (subcommand === "holds") {
+      allowed = namedSnapshot(resource) && (flags === "" || flags === "-H");
+    } else {
+      const incremental = rest.indexOf("-i") === -1 ? rest.indexOf("-I") : rest.indexOf("-i");
+      const sendFlags = rest.slice(0, incremental >= 0 ? incremental : -1);
+      allowed = namedSnapshot(resource) && sendFlags.every((flag) => /^-[nvpPceL]+$/.test(flag)) &&
+        (incremental < 0 || incremental === rest.length - 3 && snapshotOrBookmark(rest[incremental + 1] ?? ""));
+    }
+    if (!allowed || (total !== 1 && subcommand !== "send")) {
+      rejectCommand("zfs command is outside the pinned dataset streaming profile");
     }
     return;
   }
@@ -122,11 +202,12 @@ function validateSegment(args: readonly string[], position: number, total: numbe
     if (position === 0) {
       rejectCommand("filters require an allowlisted producer");
     }
+    validateFilter(executable, args.slice(1));
     return;
   }
   if (executable === "command" && total === 1 && args.length === 3 && args[1] === "-v") {
     const target = args[2] ?? "";
-    if (!ALLOWLISTED_FILTERS.has(target) && target !== "zfs" && target !== "zpool") {
+    if (!ALLOWLISTED_FILTERS.has(target) && target !== "zfs") {
       rejectCommand("command lookup is outside the allowlist");
     }
     return;
@@ -134,7 +215,7 @@ function validateSegment(args: readonly string[], position: number, total: numbe
   rejectCommand("executable is outside the allowlist");
 }
 
-function parseForcedCommand(command: string): string[][] {
+function parseForcedCommand(command: string, dataset: string): string[][] {
   if (
     !command ||
     command.length > 16_384 ||
@@ -170,7 +251,7 @@ function parseForcedCommand(command: string): string[][] {
     }
   }
   for (let i = 0; i < segments.length; i += 1) {
-    validateSegment(segments[i] ?? [], i, segments.length);
+    validateSegment(segments[i] ?? [], i, segments.length, dataset);
   }
   return segments;
 }
@@ -211,6 +292,14 @@ async function executePipeline(segments: readonly (readonly string[])[]): Promis
   return exitCodes.find((code) => code !== 0) ?? 0;
 }
 
-const segments = parseForcedCommand(process.env.SSH_ORIGINAL_COMMAND ?? "");
+const dataset = process.argv[2];
+if (process.argv.length !== 3 || !dataset || !/^[A-Za-z][A-Za-z0-9_.:-]*(?:\/[A-Za-z0-9_.:-]+)+$/.test(dataset) ||
+    dataset.split("/").some((part) => part === "." || part === "..")) {
+  rejectCommand("a trusted source dataset is required");
+}
+const command = process.env.SSH_ORIGINAL_COMMAND ?? "";
+// Syncoid starts its SSH master with exit, then checks it with echo -n.
+if (command === "exit" || command === "echo -n") process.exit(0);
+const segments = parseForcedCommand(command, dataset);
 const exitCode = await executePipeline(segments);
 process.exit(exitCode);

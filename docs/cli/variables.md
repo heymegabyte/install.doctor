@@ -41,10 +41,12 @@ Optional runtimes and integrations are lazy by default. Selecting software does 
 | Variable | Default | Effect when set to `1` |
 |---|---:|---|
 | `INSTALL_DOCTOR_OLLAMA` | `0` | Configure the loopback Ollama service and pull the approved model on a capable host. |
-| `INSTALL_DOCTOR_LITELLM_ENROLL` | `0` | Enroll an already-selected Ollama host in the authenticated LiteLLM gateway. |
-| `INSTALL_DOCTOR_CUA_DRIVER` | `0` | Install and configure Cua Driver on an interactive desktop. |
+| `INSTALL_DOCTOR_OLLAMA_LOCAL_ONLY` | `0` | Disables Ollama cloud features on a selected host. On Linux, adds loopback-only native IP filtering and checks both kernel attachments with bpftool and jq. |
+| `INSTALL_DOCTOR_LITELLM_ENROLL` | `0` | Verify the managed Ollama origin on an already-enrolled host. Fleet registration runs on the authorized controller. |
+| `INSTALL_DOCTOR_CUA_DRIVER` | `0` | Install the pinned Cua Driver runtime if absent and configure native user startup on an active local desktop owned by the provisioning user. Use the hook's `--check-session` for a read-only applicability check. Register desktop tools and skills separately in explicitly authorized agent harnesses. |
 | `INSTALL_DOCTOR_KASMVNC` | `0` | Configure and optionally start the loopback KasmVNC desktop bridge. |
-| `INSTALL_DOCTOR_NEXUS_CACHE` | `0` | Configure the local proxy and Nexus package-cache integration. |
+| `INSTALL_DOCTOR_NEXUS_CACHE` | `0` | Configure package clients after the managed local proxy reports the expected Nexus route. Apply the managed executable and native service first. |
+| `MEGABYTE_NPM_NEXUS_ONLY_SCOPES` | empty | Comma-separated npm scopes served only through Nexus, including local cache entries with Nexus provenance. Private hosted names continue to use separate authentication. |
 | `INSTALL_DOCTOR_GITOMATIC` | `0` | Enable the automatic repository synchronization service. |
 | `INSTALL_DOCTOR_CLOUDFLARED_ENROLL` | `0` | Enroll this host and start its approved Cloudflare Tunnel service. |
 

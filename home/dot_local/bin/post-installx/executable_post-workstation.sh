@@ -30,6 +30,17 @@ warn() {
   fi
 }
 
+append_alloy_credential_filter() {
+  printf '\nloki.process "credential_filter" {\n  forward_to = [%s]\n' "$1"
+  cat <<'ALLOY_FILTER'
+  stage.drop {
+    expression          = "(?i)\\b(authorization|proxy-authorization|password|passwd|api_key|api-key|access_token|refresh_token|client_secret|secret_key)[\\\"']?[ \\t]*[:=]"
+    drop_counter_reason = "credential_field"
+  }
+}
+ALLOY_FILTER
+}
+
 # This workstation capability must be selected explicitly. Keeping the hook
 # installed is not consent to provision a workstation or mutate host services.
 if [ "${INSTALL_DOCTOR_ENABLE_WORKSTATION:-0}" != "1" ]; then
@@ -1112,9 +1123,10 @@ local.file_match "macos_logs" {
 
 loki.source.file "macos_logs" {
   targets    = local.file_match.macos_logs.targets
-  forward_to = [loki.write.obs.receiver]
+  forward_to = [loki.process.credential_filter.receiver]
 }
 EOF
+    append_alloy_credential_filter loki.write.obs.receiver >> "$ALLOY_ETC/config.alloy"
 
     cat > "$HOME/Library/LaunchAgents/space.megabyte.obs-relay.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1374,10 +1386,38 @@ fi
 MISE_NODE_BIN="$(find "$HOME/.local/share/mise/installs/node" -maxdepth 2 -type d -name bin 2>/dev/null | sort -V | tail -n 1 || true)"
 if [ -n "$MISE_NODE_BIN" ] && [ -d "$MISE_NODE_BIN" ]; then
   for bin_name in node npm npx claude codex opencode openspec pnpm tsc typescript-language-server pyright bash-language-server yaml-language-server; do
-    if [ -x "$MISE_NODE_BIN/$bin_name" ]; then
-      ln -sf "$MISE_NODE_BIN/$bin_name" "$HOME/.local/bin/$bin_name"
+    cli_path="$MISE_NODE_BIN/$bin_name"
+    case "$bin_name" in
+      npm|npx)
+        # mise's npm wrapper uses its invocation directory to locate npm-cli.js.
+        mise_shim="$HOME/.local/share/mise/shims/$bin_name"
+        if [ -x "$mise_shim" ]; then
+          cli_path="$mise_shim"
+        fi
+        ;;
+    esac
+    if [ -x "$cli_path" ]; then
+      ln -sf "$cli_path" "$HOME/.local/bin/$bin_name"
     fi
   done
+fi
+
+# Keep new Claude artifacts private without changing the umask of Bash tools.
+if [ "$(uname -s)" = Linux ] && command -v claude >/dev/null 2>&1; then
+  claude_projects="$HOME/.claude/projects"
+  if command -v getfacl >/dev/null 2>&1 && command -v setfacl >/dev/null 2>&1 \
+    && [ ! -L "$HOME/.claude" ] && [ ! -L "$claude_projects" ]; then
+    if [ ! -e "$claude_projects" ]; then
+      install -d -m 0700 "$claude_projects" || warn 'Unable to create the Claude project directory'
+    fi
+    if [ -d "$claude_projects" ] && [ -O "$claude_projects" ] \
+      && claude_projects_acl="$(getfacl -cp -- "$claude_projects" 2>/dev/null)"; then
+      if ! printf '%s\n' "$claude_projects_acl" | grep -q '^default:'; then
+        setfacl -m 'd:u::rwx,d:g::---,d:o::---' -- "$claude_projects" \
+          || warn 'Unable to set default ACL for Claude artifacts'
+      fi
+    fi
+  fi
 fi
 
 # Configure OpenCode with LiteLLM (llm.megabyte.space) primary rail + DeepSeek direct fallback
@@ -2159,6 +2199,37 @@ function collectZfsMetrics(lines: string[]): void {
       }
     }
   }
+  const statusText = runCommandText("zpool", ["status", "-j", "--json-int"], 2_500);
+  if (!statusText) return;
+  let status: unknown;
+  try {
+    status = JSON.parse(statusText);
+  } catch {
+    return;
+  }
+  if (!status || typeof status !== "object" || !("pools" in status) ||
+      !status.pools || typeof status.pools !== "object" || Array.isArray(status.pools)) return;
+  lines.push(
+    "# HELP zpool_completed_scrub_timestamp_seconds End time of the latest completed scrub reported by OpenZFS.",
+    "# TYPE zpool_completed_scrub_timestamp_seconds gauge",
+    "# HELP zpool_completed_scrub_errors Errors reported by that completed scrub.",
+    "# TYPE zpool_completed_scrub_errors gauge",
+  );
+  for (const [name, pool] of Object.entries(status.pools)) {
+    if (!pool || typeof pool !== "object" || !("scan_stats" in pool)) continue;
+    const scan: unknown = pool.scan_stats;
+    if (!scan || typeof scan !== "object" || !("function" in scan) || scan.function !== "SCRUB" ||
+        !("state" in scan) || scan.state !== "FINISHED" ||
+        !("end_time" in scan) || typeof scan.end_time !== "number" ||
+        !Number.isSafeInteger(scan.end_time) || scan.end_time <= 0 ||
+        !("errors" in scan) || typeof scan.errors !== "number" ||
+        !Number.isSafeInteger(scan.errors) || scan.errors < 0) continue;
+    const poolName = sanitizeLabelValue(name);
+    lines.push(
+      `zpool_completed_scrub_timestamp_seconds{pool="${poolName}"} ${scan.end_time}`,
+      `zpool_completed_scrub_errors{pool="${poolName}"} ${scan.errors}`,
+    );
+  }
 }
 
 function collectPsiAndKernelMetrics(lines: string[]): void {
@@ -2457,7 +2528,7 @@ loki.relabel "docker" {
 }
 
 loki.process "drop_stale" {
-  forward_to = [loki.write.central.receiver]
+  forward_to = [loki.process.credential_filter.receiver]
   stage.drop {
     older_than = "24h"
   }
@@ -2501,6 +2572,7 @@ loki.write "central" {
   }
 }
 EOF
+    append_alloy_credential_filter loki.write.central.receiver >> "$TMP_DIR/config.alloy"
     run_root cp "$TMP_DIR/config.alloy" /etc/alloy/config.alloy
     if ! run_root docker ps --format '{{.Names}}' 2>/dev/null | grep -qx 'alloy'; then
       warn 'Alloy is absent; select a digest-pinned Alloy service through desired state'
@@ -2640,19 +2712,26 @@ EOF
   fi
 
   # Configure Proxmox-style sanoid policy for bpool, root, and /home datasets
-  run_root mkdir -p /etc/sanoid
   ROOT_DS="$(zfs list -H -o name / 2>/dev/null | tr -d ' ' || echo rpool/ROOT/ubuntu)"
   HOME_DS="$(zfs list -H -o name /home 2>/dev/null | tr -d ' ' || echo rpool/USERDATA)"
   run_root zfs set copies=2 "$HOME_DS" >/dev/null 2>&1 || true
 
-  BPOOL_CONF=""
-  if zfs list bpool/BOOT >/dev/null 2>&1; then
-    BPOOL_CONF=$'[bpool/BOOT]\n  use_template = boot\n  recursive = yes\n\n'
-  fi
   for child_ds in $(zfs list -H -o name -r rpool bpool 2>/dev/null || true); do
     run_root zfs set atime=off "$child_ds" >/dev/null 2>&1 || true
     run_root zfs set xattr=sa "$child_ds" >/dev/null 2>&1 || true
   done
+
+  if run_root test -e /etc/sanoid/sanoid.conf || run_root test -L /etc/sanoid/sanoid.conf; then
+    log 'Preserving the existing Sanoid policy and scheduler.'
+  elif ! SNAPSHOT_TIMERS="$(systemctl list-timers --all --no-legend --no-pager 2>/dev/null)"; then
+    warn 'Unable to inspect snapshot timers. Skipping Sanoid configuration.'
+  elif printf '%s\n' "$SNAPSHOT_TIMERS" | grep -Eq '(^|[[:space:]])[^[:space:]]*(autosnap|zfs-auto-snapshot)[^[:space:]]*\.timer([[:space:]]|$)'; then
+    warn 'Existing snapshot timer detected. Skipping Sanoid configuration.'
+  else
+  BPOOL_CONF=""
+  if zfs list bpool/BOOT >/dev/null 2>&1; then
+    BPOOL_CONF=$'[bpool/BOOT]\n  use_template = boot\n  recursive = yes\n\n'
+  fi
   cat > "$TMP_DIR/sanoid.conf" <<EOF
 ${BPOOL_CONF}[${ROOT_DS}]
   use_template = proxmox_fleet
@@ -2682,34 +2761,53 @@ ${BPOOL_CONF}[${ROOT_DS}]
   autosnap = yes
   autoclean = yes
 EOF
-  run_root cp "$TMP_DIR/sanoid.conf" /etc/sanoid/sanoid.conf
-
+  if (
+    run_root install -d -m 0755 /etc/sanoid &&
+    stage=$(run_root mktemp /etc/sanoid/.install-doctor.XXXXXXXX) || exit 1
+    trap 'run_root rm -f -- "$stage"' EXIT
+    run_root install -m 0644 "$TMP_DIR/sanoid.conf" "$stage" &&
+      run_root ln -T "$stage" /etc/sanoid/sanoid.conf
+  ); then
   cat > "$TMP_DIR/fleet-zfs-autosnap-guard" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-for pool in $(zpool list -H -o name 2>/dev/null || true); do
+refuse() {
+  printf "%s\n" "$*" >&2
+  exit 75
+}
+if ! pools=$(zpool list -Hp -o name,capacity) || [[ -z "$pools" ]]; then
+  refuse "Unable to read ZFS pool capacities. Refusing automatic snapshot mutation."
+fi
+while IFS=$'\t' read -r pool capacity extra; do
   max_cap="${FLEET_ZFS_MAX_CAP:-85}"
-  [ "$pool" = "bpool" ] && max_cap=65
-  cap="$(zpool list -H -o capacity "$pool" 2>/dev/null | tr -d '%' || echo 0)"
-  if [ "${cap:-0}" -ge "$max_cap" ]; then
-    logger -p daemon.err -t fleet-zfs-autosnap-guard "Pool $pool at ${cap}% (>= ${max_cap}%); refusing automatic snapshot mutation"
-    exit 75
+  if [[ "$pool" == bpool ]]; then max_cap=65; fi
+  if [[ -z "$pool" || -n "$extra" || ! "$capacity" =~ ^[0-9]{1,3}$ || ! "$max_cap" =~ ^[0-9]{1,3}$ ]] ||
+     (( 10#$capacity > 100 || 10#$max_cap < 1 || 10#$max_cap > 100 )); then
+    refuse "Invalid ZFS capacity or threshold. Refusing automatic snapshot mutation."
   fi
-done
+  if (( 10#$capacity >= 10#$max_cap )); then
+    refuse "Pool $pool at ${capacity}% (>= ${max_cap}%). Refusing automatic snapshot mutation."
+  fi
+done <<<"$pools"
 EOF
-  run_root install -m 0755 "$TMP_DIR/fleet-zfs-autosnap-guard" /usr/local/bin/fleet-zfs-autosnap-guard
+  run_root install -m 0755 "$TMP_DIR/fleet-zfs-autosnap-guard" /usr/local/bin/sanoid-capacity-preflight
   run_root install -d -m 0755 /etc/systemd/system/sanoid.service.d
   cat > "$TMP_DIR/capacity-guard.conf" <<'EOF'
 [Service]
-ExecStartPre=/usr/local/bin/fleet-zfs-autosnap-guard
+ExecStartPre=/usr/local/bin/sanoid-capacity-preflight
 EOF
   run_root cp "$TMP_DIR/capacity-guard.conf" /etc/systemd/system/sanoid.service.d/capacity-guard.conf
   run_root systemctl daemon-reload
-  run_root systemctl enable --now sanoid.timer >/dev/null 2>&1 || true
+    run_root systemctl enable --now sanoid.timer >/dev/null 2>&1 || warn 'Sanoid timer activation failed.'
+  else
+    warn 'Sanoid policy was not installed. Skipping timer activation.'
+  fi
+  fi
 
   # Monthly zpool scrub timers
   for pool in rpool bpool; do
-    if zpool list "$pool" >/dev/null 2>&1; then
+    if zpool list "$pool" >/dev/null 2>&1 &&
+       ! systemctl is-enabled --quiet "zfs-scrub-weekly@$pool.timer"; then
       run_root systemctl enable --now "zfs-scrub-monthly@${pool}.timer" >/dev/null 2>&1 || true
     fi
   done
@@ -2798,8 +2896,10 @@ resolve_secret() {
 PBS_REPOSITORY="$(resolve_secret PBS_REPOSITORY)"
 [ -n "$PBS_REPOSITORY" ] || PBS_REPOSITORY="pbs@pbs!pve-backup@10.0.0.114:pbs-local"
 export PBS_REPOSITORY
-export PBS_PASSWORD="$(resolve_secret PBS_PASSWORD)"
-export PBS_FINGERPRINT="$(resolve_secret PBS_FINGERPRINT)"
+PBS_PASSWORD="$(resolve_secret PBS_PASSWORD)"
+export PBS_PASSWORD
+PBS_FINGERPRINT="$(resolve_secret PBS_FINGERPRINT)"
+export PBS_FINGERPRINT
 
 if [ -z "$PBS_PASSWORD" ]; then
   printf 'ERROR: PBS_PASSWORD is unavailable (get-secret + /etc/pbs-workstation.env both empty); refusing to report backup success.\n' >&2
@@ -2815,17 +2915,21 @@ elif command -v hc-ping-url.sh >/dev/null 2>&1; then
 fi
 [ -n "$HC_URL" ] && curl -fsS -m 10 "${HC_URL}/start" >/dev/null 2>&1 || true
 
-KEYFILE="/run/pbs-backup.key"
-trap 'rm -f "$KEYFILE"' EXIT
+umask 077
+key_directory="$(mktemp -d /run/pbs-workstation-backup.XXXXXX)"
+trap 'rm -rf -- "$key_directory"' EXIT
+KEYFILE="$key_directory/key"
 if [ -x "$GET_SEC" ]; then
   runuser -u "$TARGET_USER" -- env PATH="$USER_HOME/.local/share/mise/shims:$USER_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" "$GET_SEC" PBS_ENCRYPTION_KEY > "$KEYFILE" 2>/dev/null || true
 fi
 if [ ! -s "$KEYFILE" ] && [ -r /etc/pbs-workstation.env ]; then
   grep -E '^PBS_ENCRYPTION_KEY=' /etc/pbs-workstation.env 2>/dev/null | tail -n1 | cut -d= -f2- > "$KEYFILE" 2>/dev/null || true
 fi
-chmod 0600 "$KEYFILE" 2>/dev/null || true
-KEY_ARGS=()
-[ -s "$KEYFILE" ] && KEY_ARGS=(--keyfile "$KEYFILE")
+if [ ! -s "$KEYFILE" ]; then
+  printf 'ERROR: PBS encryption key unavailable. Backup refused.\n' >&2
+  [ -z "$HC_URL" ] || curl -fsS -m 10 "$HC_URL/fail" >/dev/null 2>&1 || true
+  exit 1
+fi
 
 set +e
 proxmox-backup-client backup \
@@ -2840,7 +2944,7 @@ proxmox-backup-client backup \
   --backup-type host \
   --backup-id "$(hostname -s)" \
   --change-detection-mode=metadata \
-  "${KEY_ARGS[@]}"
+  --crypt-mode encrypt --keyfile "$KEYFILE"
 RC=$?
 set -e
 if [ -n "$HC_URL" ]; then
@@ -2996,9 +3100,11 @@ EOF
   printf '[Unit]\nDescription=Background Monitoring & Non-Interactive Agents Slice\n\n[Slice]\nMemoryHigh=2G\nMemoryZSwapWriteback=false\nIOWeight=20\nCPUWeight=20\n' > "$TMP_DIR/background-agents.slice"
   run_root cp "$TMP_DIR/background-agents.slice" /etc/systemd/system/background-agents.slice
 
+  # Preserve the host policy for fail2ban. Some hosts use CrowdSec as their ban owner.
+
   # Canonical Ubuntu 26.04 telemetry, redundant sysstat/lynis timers, unneeded root daemons (CUPS, Avahi, ModemManager) & wsdd multicast eradication
   run_root rm -f /etc/xdg/systemd/user/timers.target.wants/launchpadlib-cache-clean.timer /etc/xdg/systemd/user/timers.target.wants/ubuntu-insights-collect.timer /etc/xdg/systemd/user/timers.target.wants/ubuntu-insights-upload.timer /usr/lib/systemd/user/timers.target.wants/launchpadlib-cache-clean.timer /usr/lib/systemd/user/timers.target.wants/ubuntu-insights-collect.timer /usr/lib/systemd/user/timers.target.wants/ubuntu-insights-upload.timer
-  for t_unit in ubuntu-insights-upload.timer ubuntu-insights-collect.timer ubuntu-insights-upload.service ubuntu-insights-collect.service motd-news.timer motd-news.service sysstat-collect.timer sysstat-summary.timer sysstat-rotate.timer lynis.timer wsdd.service wsdd-server.service cups.service cups.socket cups.path cups-browsed.service avahi-daemon.service avahi-daemon.socket ModemManager.service fail2ban.service; do
+  for t_unit in ubuntu-insights-upload.timer ubuntu-insights-collect.timer ubuntu-insights-upload.service ubuntu-insights-collect.service motd-news.timer motd-news.service sysstat-collect.timer sysstat-summary.timer sysstat-rotate.timer lynis.timer wsdd.service wsdd-server.service cups.service cups.socket cups.path cups-browsed.service avahi-daemon.service avahi-daemon.socket ModemManager.service; do
     run_root systemctl disable --now "$t_unit" >/dev/null 2>&1 || true
     run_root systemctl mask "$t_unit" >/dev/null 2>&1 || true
   done
@@ -3267,7 +3373,7 @@ ConditionACPower=true
 
 [Service]
 Type=oneshot
-ExecStart=/sbin/zpool trim -r 128M %i
+ExecStart=/sbin/zpool trim -w -r 128M %i
 EOF
     cat > "$TMP_DIR/zfs-trim-weekly@.timer" <<'EOF'
 [Unit]

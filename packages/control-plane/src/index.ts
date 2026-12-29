@@ -3,7 +3,7 @@ import { z } from 'zod';
 // Reuse aid-core's route contract (don't re-implement — MASTER-PROMPT §8). Relative import so
 // esbuild bundles the zero-dep contracts at deploy time; no workspace link needed.
 import {
-  ROUTES, chooseRoute, validateBlueprint, exportMarkdown, importMarkdown, blueprintDigest, aidProviderConfig, APP_URL, type EnvironmentBlueprint,
+  ROUTES, chooseRoute, validateBlueprint, exportMarkdown, importMarkdown, blueprintDigest, aidProviderConfig, APP_URL, resolveBlueprintPackages,
   predictIntentDistribution, createSpeculativeBranch, collapseSpeculativeBranch, evaporateSpeculativeBranch,
   evaluateEasterEgg, generateEdgeHeaders, calculateCadenceEntropy,
   analyzeFleetDrift, mintExecutionReceipt, verifyExecutionReceipt, rankSemanticCatalogMatches,
@@ -52,13 +52,10 @@ for (const e of CATALOG) {
   const existing = CATALOG_BY_NAME.get(e.name);
   if (!existing || (e.bin === e.name && existing.bin !== existing.name)) CATALOG_BY_NAME.set(e.name, e);
 }
-// D06/C12 — tally a plan's packages (defaults + every machine's own) by install mode, so the plan-review
+// D06/C12 — tally a plan's effective packages by install mode, so the plan-review
 // summary shows the eager-vs-lazy breakdown: how many GUI desktop apps install at setup vs CLIs installed
 // lazily on first command use (the core product promise). Packages the catalog doesn't know → "unknown".
-function tallyInstallModes(bp: EnvironmentBlueprint): { app: number; service: number; cli: number; cliPreload: number; unknown: number } {
-  const names = new Set<string>();
-  for (const p of bp.defaults?.packages ?? []) names.add(p);
-  for (const m of bp.machines ?? []) if ('packages' in m) for (const p of m.packages ?? []) names.add(p);
+function tallyInstallModes(names: ReadonlySet<string>): { app: number; service: number; cli: number; cliPreload: number; unknown: number } {
   const t = { app: 0, service: 0, cli: 0, cliPreload: 0, unknown: 0 };
   for (const name of names) {
     const e = CATALOG_BY_NAME.get(name);
@@ -77,10 +74,7 @@ function tallyInstallModes(bp: EnvironmentBlueprint): { app: number; service: nu
 }
 // D14/D15 safety — flag the plan's packages the maintainer marked `_deprecated` (#112), so plan review WARNS
 // before a host applies a plan that includes an abandoned/discouraged tool, with the reason (often the replacement).
-function collectDeprecated(bp: EnvironmentBlueprint): { name: string; reason: string }[] {
-  const names = new Set<string>();
-  for (const p of bp.defaults?.packages ?? []) names.add(p);
-  for (const m of bp.machines ?? []) if ('packages' in m) for (const p of m.packages ?? []) names.add(p);
+function collectDeprecated(names: ReadonlySet<string>): { name: string; reason: string }[] {
   const out: { name: string; reason: string }[] = [];
   for (const name of names) {
     const e = CATALOG_BY_NAME.get(name);
@@ -92,12 +86,9 @@ function collectDeprecated(bp: EnvironmentBlueprint): { name: string; reason: st
 // installable on it (their declared `platforms` exclude that OS), so plan review SEES where applying the plan
 // is only a PARTIAL success across a mixed fleet (a macOS-only app won't land on the Linux/Windows hosts)
 // instead of the package being silently applicable. Unknown (non-catalog) packages are skipped — platforms
-// unknown, never guessed. Shape mirrors collectDeprecated/tallyInstallModes (one scan of defaults+machines).
+// unknown, never guessed. Shape mirrors collectDeprecated/tallyInstallModes (one effective package set).
 const AID_PLATFORMS = ['macos', 'linux', 'windows'] as const;
-function collectPlatformGaps(bp: EnvironmentBlueprint): Record<string, string[]> {
-  const names = new Set<string>();
-  for (const p of bp.defaults?.packages ?? []) names.add(p);
-  for (const m of bp.machines ?? []) if ('packages' in m) for (const p of m.packages ?? []) names.add(p);
+function collectPlatformGaps(names: ReadonlySet<string>): Record<string, string[]> {
   const gaps: Record<(typeof AID_PLATFORMS)[number], string[]> = { macos: [], linux: [], windows: [] };
   for (const name of names) {
     const e = CATALOG_BY_NAME.get(name);
@@ -112,10 +103,7 @@ function collectPlatformGaps(bp: EnvironmentBlueprint): Record<string, string[]>
 // installModes.unknown) so plan review surfaces WHICH package is uncovered — mirrors collectDeprecated /
 // collectPlatformGaps. e.g. _default's runner carries `alloy` (Grafana Alloy, intended but not yet in
 // software.yml) -> the review shows "alloy not in the catalog" instead of a mystery "1 other".
-function collectUnknownPackages(bp: EnvironmentBlueprint): string[] {
-  const names = new Set<string>();
-  for (const p of bp.defaults?.packages ?? []) names.add(p);
-  for (const m of bp.machines ?? []) if ('packages' in m) for (const p of m.packages ?? []) names.add(p);
+function collectUnknownPackages(names: ReadonlySet<string>): string[] {
   const out: string[] = [];
   for (const name of names) if (!CATALOG_BY_NAME.get(name)) out.push(name);
   return out.sort((a, b) => a.localeCompare(b));
@@ -124,10 +112,7 @@ function collectUnknownPackages(bp: EnvironmentBlueprint): string[] {
 // of the plan's CATALOG-KNOWN packages, how many AUTO-CONFIGURE on install via a post-installx first-run hook
 // (catalog `configured` #136). Surfaces BEFORE applying what setup Install Doctor runs automatically vs what stays
 // manual. `of` = catalog-known packages (uncatalogued ones are surfaced separately as unknownPackages).
-function collectConfigured(bp: EnvironmentBlueprint): { count: number; of: number; packages: string[] } {
-  const names = new Set<string>();
-  for (const p of bp.defaults?.packages ?? []) names.add(p);
-  for (const m of bp.machines ?? []) if ('packages' in m) for (const p of m.packages ?? []) names.add(p);
+function collectConfigured(names: ReadonlySet<string>): { count: number; of: number; packages: string[] } {
   const packages: string[] = [];
   let of = 0;
   for (const name of names) {
@@ -215,10 +200,7 @@ const SUDO_PROVIDERS = new Set(Object.entries(CATALOG_INSTALL_CMD).filter(([, fn
 // REQUIRE ELEVATION (sudo) to install — a service (installs + enables a system unit) OR a package whose only
 // INSTALLABLE providers all need sudo (a system-PM-only tool). The service set overlaps installModes.service, but
 // the system-PM-only CLIs/apps (chromium, docker, distrobox) are NOT captured there — genuinely new "needs root" info.
-function collectPrivileges(bp: EnvironmentBlueprint): { count: number; packages: string[] } {
-  const names = new Set<string>();
-  for (const p of bp.defaults?.packages ?? []) names.add(p);
-  for (const m of bp.machines ?? []) if ('packages' in m) for (const p of m.packages ?? []) names.add(p);
+function collectPrivileges(names: ReadonlySet<string>): { count: number; packages: string[] } {
   const packages: string[] = [];
   for (const name of names) {
     const e = CATALOG_BY_NAME.get(name);
@@ -1413,6 +1395,7 @@ app.get('/api/environment/current', async (c) => {
       return c.json({ error: 'not_found', tenant, stored: cnt?.n ?? 0 }, 404);
     }
     const bp = importMarkdown(row.markdown);
+    const packageNames = resolveBlueprintPackages(bp);
     // C12 "review the plan" (step 5): a compact structured summary so the dashboard can render an at-a-glance
     // breakdown synchronously with the markdown (no 2nd round-trip). Shape mirrors the blueprint subset the UI reads.
     const summary = {
@@ -1422,19 +1405,19 @@ app.get('/api/environment/current', async (c) => {
       routing: { engine: bp.routing.engine, preferredProvider: bp.routing.preferredProvider, allowPremium: bp.routing.allowPremium },
       privacy: bp.privacy,
       // C12/D06 — the plan's eager-vs-lazy install breakdown (desktop apps at setup · services · lazy CLIs).
-      installModes: tallyInstallModes(bp),
+      installModes: tallyInstallModes(packageNames),
       // C12/D14 safety — any packages in the plan the maintainer flagged deprecated (warn before applying).
-      deprecatedPackages: collectDeprecated(bp),
+      deprecatedPackages: collectDeprecated(packageNames),
       // A10 — per-OS list of plan packages NOT installable on that platform (partial-success made explicit).
-      platformGaps: collectPlatformGaps(bp),
+      platformGaps: collectPlatformGaps(packageNames),
       // A10 (#155) — plan packages NOT in the catalog (no recipe), NAMED so the review shows which are uncovered.
-      unknownPackages: collectUnknownPackages(bp),
+      unknownPackages: collectUnknownPackages(packageNames),
       // F15/C12 (#161) — CONFIGURATION coverage: how many catalog-known plan packages auto-configure on install
       // (post-installx first-run hook), so the review shows what setup is automatic vs what stays manual (step-5).
-      configured: collectConfigured(bp),
+      configured: collectConfigured(packageNames),
       // C12 (#162) — PRIVILEGES coverage: plan packages that require elevation (sudo) to install (a service or a
       // system-PM-only tool), so the review shows "will applying this need root?" before apply (step-5 privileges).
-      privileges: collectPrivileges(bp),
+      privileges: collectPrivileges(packageNames),
     };
     return c.json({ tenant, revision: bp.revision, digest: await blueprintDigest(bp), updatedAt: row.updated_at, markdown: row.markdown, summary });
   } catch (e) {
@@ -1812,7 +1795,7 @@ app.get('/api/recommendations', async (c) => {
     try {
       const bpRow = await db.prepare('SELECT markdown FROM blueprints WHERE tenant = ?').bind(tenant).first();
       if (bpRow?.markdown) {
-        const dep = collectDeprecated(importMarkdown(bpRow.markdown));
+        const dep = collectDeprecated(resolveBlueprintPackages(importMarkdown(bpRow.markdown)));
         if (dep.length)
           recs.push({ id: 'plan_deprecated', severity: 'warning', title: `${dep.length} deprecated package(s) in the desired plan`, detail: `Replace in the plan — ${dep.map((x) => `${x.name} (${x.reason})`).join('; ')}`, action: 'edit-plan', command: '', devices: [] });
       }

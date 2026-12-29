@@ -220,6 +220,10 @@ fi
 
 $SUDO mkdir -p /etc/nftables.d
 $SUDO tee /etc/nftables.d/99-fleet-security.nft >/dev/null <<'EOF'
+add table ip6 fleet_rpfilter
+delete table ip6 fleet_rpfilter
+add table inet fleet_pbs_relay
+delete table inet fleet_pbs_relay
 table ip6 fleet_rpfilter {
   chain prerouting {
     type filter hook prerouting priority raw; policy accept;
@@ -246,9 +250,11 @@ table inet crowdsec {
   }
   chain input {
     type filter hook input priority filter - 10; policy accept;
-    ip saddr @crowdsec_blacklists drop
   }
 }
+# Replace the fleet-owned rule without clearing the timed CrowdSec set.
+flush chain inet crowdsec input
+add rule inet crowdsec input ip saddr @crowdsec_blacklists drop
 EOF
 $SUDO nft -f /etc/nftables.d/99-fleet-security.nft 2>/dev/null || true
 

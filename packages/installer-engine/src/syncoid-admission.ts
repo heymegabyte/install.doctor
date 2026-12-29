@@ -6,6 +6,8 @@ const id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/@#+-]{0,255}$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const fingerprint = z.string().regex(/^SHA256:[A-Za-z0-9+/]{20,86}={0,2}$/);
 const bytes = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const poolFeature = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
+const poolFeatureState = z.enum(['disabled', 'enabled', 'active']);
 
 const EndpointSchema = z.strictObject({
   hostId: id,
@@ -33,7 +35,11 @@ const SnapshotSchema = z.strictObject({
   createdTxg: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 });
 
-const BookmarkSchema = z.strictObject({ name: id, guid: id });
+const BookmarkSchema = z.strictObject({
+  name: id,
+  guid: id,
+  createdTxg: SnapshotSchema.shape.createdTxg.optional(),
+});
 
 export const SyncoidPolicySchema = z.strictObject({
   schemaVersion: VERSION,
@@ -64,14 +70,25 @@ export const SyncoidObservationSchema = z.strictObject({
   evidenceDigest: digest,
   readOnly: z.literal(true),
   source: EndpointSchema.extend({ mounted: z.boolean(), encryption: z.enum(['native', 'off']), keyLoaded: z.boolean(), historyMode: z.enum(['raw', 'plain', 'empty']) }),
-  destination: EndpointSchema.extend({ mounted: z.boolean(), readOnly: z.boolean(), encryption: z.enum(['native', 'off']), keyLoaded: z.boolean(), historyMode: z.enum(['raw', 'plain', 'empty']), sizeBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), allocatedBytes: bytes }),
+  destination: EndpointSchema.extend({
+    mounted: z.boolean(),
+    readOnly: z.boolean(),
+    encryption: z.enum(['native', 'off']),
+    keyLoaded: z.boolean(),
+    historyMode: z.enum(['raw', 'plain', 'empty']),
+    sizeBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    allocatedBytes: bytes,
+    poolFeatures: z.record(poolFeature, poolFeatureState).optional(),
+    anchorWrites: z.strictObject({ snapshotGuid: id, writtenBytes: bytes }).optional(),
+  }),
+  streamRequiredFeatures: z.array(poolFeature).max(128).optional(),
   effectiveIdentity: IdentitySchema,
   sourceSnapshots: z.array(SnapshotSchema).max(100_000),
   destinationSnapshots: z.array(SnapshotSchema).max(100_000),
   sourceBookmarks: z.array(BookmarkSchema).max(100_000),
   destinationBookmarks: z.array(BookmarkSchema).max(100_000),
   holds: z.array(z.strictObject({ snapshotGuid: id, tags: z.array(id).min(1).max(100) })).max(100_000),
-  resumeToken: z.nullable(z.strictObject({ tokenDigest: digest, sourceDatasetGuid: id, destinationDatasetGuid: id, baseGuid: id, targetGuid: id })),
+  resumeToken: z.nullable(z.strictObject({ tokenDigest: digest, sourceDatasetGuid: id, destinationDatasetGuid: id, baseGuid: id.nullable(), targetGuid: id })),
 }).superRefine((value, context) => {
   for (const field of ['sourceSnapshots', 'destinationSnapshots'] as const) {
     const items = value[field];
@@ -89,7 +106,7 @@ export const SyncoidObservationSchema = z.strictObject({
 
 const FindingSchema = z.strictObject({
   severity: z.enum(['info', 'warning', 'blocked']),
-  code: z.enum(['endpoint-mismatch', 'identity-mismatch', 'identity-overprivileged', 'source-unavailable', 'destination-mounted', 'capacity-blocked', 'encryption-mismatch', 'history-mode-mismatch', 'resume-invalid', 'resume-ready', 'common-anchor', 'common-anchor-missing', 'destination-diverged', 'dependency-preserved']),
+  code: z.enum(['endpoint-mismatch', 'identity-mismatch', 'identity-overprivileged', 'source-unavailable', 'destination-mounted', 'capacity-blocked', 'encryption-mismatch', 'history-mode-mismatch', 'stream-feature-incompatible', 'resume-invalid', 'resume-ready', 'common-anchor', 'common-anchor-missing', 'destination-diverged', 'receiver-head-unverified', 'dependency-preserved']),
   subject: id,
   detail: z.string().min(1).max(1_024),
 });
@@ -141,31 +158,58 @@ export function planSyncoidAdmission(policyInput: unknown, observationInput: unk
   if (!sameEndpoint(policy.destination, observed.destination)) findings.push({ severity: 'blocked', code: 'endpoint-mismatch', subject: policy.destination.dataset, detail: 'destination host, host key, pool GUID, dataset, or dataset GUID differs from policy' });
   if (canonical(policy.expectedIdentity) !== canonical(observed.effectiveIdentity)) findings.push({ severity: 'blocked', code: 'identity-mismatch', subject: policy.expectedIdentity.identityId, detail: 'effective replication identity does not exactly match the destination-bound policy' });
   if (observed.effectiveIdentity.interactiveShell || observed.effectiveIdentity.administrativeAccess || !observed.effectiveIdentity.delegatedDatasetOnly) findings.push({ severity: 'blocked', code: 'identity-overprivileged', subject: observed.effectiveIdentity.identityId, detail: 'replication identity has shell, administration, or non-dataset authority' });
-  if (observed.sourceSnapshots.length === 0 && observed.sourceBookmarks.length === 0) findings.push({ severity: 'blocked', code: 'source-unavailable', subject: observed.source.dataset, detail: 'source has no observed snapshot or bookmark recovery point to replicate' });
+  if (observed.sourceSnapshots.length === 0) findings.push({ severity: 'blocked', code: 'source-unavailable', subject: observed.source.dataset, detail: 'source has no observed snapshot to send' });
   if (observed.destination.mounted || !observed.destination.readOnly) findings.push({ severity: 'blocked', code: 'destination-mounted', subject: observed.destination.dataset, detail: 'replica must remain unmounted and read-only outside replication' });
 
   const projected = observed.destination.allocatedBytes + policy.capacity.estimatedTransferBytes;
   if (!Number.isSafeInteger(projected) || projected + policy.capacity.reserveBytes > observed.destination.sizeBytes || projected / observed.destination.sizeBytes >= policy.capacity.admissionRatio) findings.push({ severity: 'blocked', code: 'capacity-blocked', subject: observed.destination.dataset, detail: 'estimated transfer breaches destination admission threshold or protected reserve' });
+  if (observed.destination.encryption !== 'native') findings.push({ severity: 'blocked', code: 'encryption-mismatch', subject: observed.destination.dataset, detail: 'independent replica must use native ZFS encryption at rest' });
+  if (policy.encryptionMode === 'plain' && observed.destination.encryption === 'native' && !observed.destination.keyLoaded) {
+    findings.push({ severity: 'blocked', code: 'encryption-mismatch', subject: observed.destination.dataset, detail: 'plain encrypted receive requires a loaded destination key' });
+  }
   if (policy.encryptionMode === 'raw') {
     if (observed.source.encryption !== 'native') findings.push({ severity: 'blocked', code: 'encryption-mismatch', subject: observed.source.dataset, detail: 'raw replication requires a natively encrypted source' });
-    if (observed.destination.encryption !== 'native') findings.push({ severity: 'blocked', code: 'encryption-mismatch', subject: observed.destination.dataset, detail: 'raw replication destination must preserve native encrypted history' });
     if (observed.destination.keyLoaded) findings.push({ severity: 'warning', code: 'encryption-mismatch', subject: observed.destination.dataset, detail: 'raw replica destination does not require a loaded decryption key' });
     if (observed.source.historyMode === 'plain' || observed.destination.historyMode === 'plain') findings.push({ severity: 'blocked', code: 'history-mode-mismatch', subject: observed.destination.dataset, detail: 'raw and non-raw replication histories must never be mixed' });
   } else if (observed.source.historyMode === 'raw' || observed.destination.historyMode === 'raw') findings.push({ severity: 'blocked', code: 'history-mode-mismatch', subject: observed.destination.dataset, detail: 'plain replication cannot continue a raw encrypted history' });
 
-  const sourceGuids = new Set([...observed.sourceSnapshots, ...observed.sourceBookmarks].map(item => item.guid));
-  const destinationGuids = new Set([...observed.destinationSnapshots, ...observed.destinationBookmarks].map(item => item.guid));
-  const anchors = [...sourceGuids].filter(guid => destinationGuids.has(guid));
-  const sourceOrder = new Map(observed.sourceSnapshots.map(item => [item.guid, item.createdTxg]));
-  anchors.sort((left, right) => (sourceOrder.get(right) ?? -1) - (sourceOrder.get(left) ?? -1) || left.localeCompare(right));
-  const commonAnchorGuid = anchors[0] ?? null;
-  if (commonAnchorGuid) findings.push({ severity: 'info', code: 'common-anchor', subject: commonAnchorGuid, detail: 'latest common snapshot or bookmark anchors incremental replication' });
-  else if (observed.destinationSnapshots.length > 0 || observed.destinationBookmarks.length > 0) findings.push({ severity: 'blocked', code: 'common-anchor-missing', subject: observed.destination.dataset, detail: 'populated destination has no common snapshot or bookmark; explicit reseed review is required' });
+  const { streamRequiredFeatures, destination: { poolFeatures } } = observed;
+  if (!streamRequiredFeatures || !poolFeatures) {
+    findings.push({ severity: 'blocked', code: 'stream-feature-incompatible', subject: observed.destination.dataset, detail: 'stream requirements and receiver pool feature evidence are both required' });
+  } else {
+    const requiredFeatures = new Set(['encryption', 'extensible_dataset', ...streamRequiredFeatures]);
+    const missingFeatures = [...requiredFeatures].filter(feature =>
+      poolFeatures[feature] !== 'enabled' && poolFeatures[feature] !== 'active').sort();
+    if (missingFeatures.length) findings.push({ severity: 'blocked', code: 'stream-feature-incompatible', subject: observed.destination.dataset,
+      detail: `receiver pool features missing or disabled: ${missingFeatures.join(', ').slice(0, 960)}` });
+    if (requiredFeatures.has('embedded_data')) findings.push({ severity: 'blocked', code: 'stream-feature-incompatible', subject: observed.destination.dataset,
+      detail: 'embedded-data streams cannot be received into the required encrypted dataset' });
+  }
 
-  if (commonAnchorGuid) {
-    const anchorTxg = sourceOrder.get(commonAnchorGuid);
-    const destinationOnly = observed.destinationSnapshots.filter(snapshot => !sourceGuids.has(snapshot.guid) && (anchorTxg === undefined || snapshot.createdTxg > anchorTxg));
-    if (destinationOnly.length > 0) findings.push({ severity: 'blocked', code: 'destination-diverged', subject: observed.destination.dataset, detail: `${String(destinationOnly.length)} destination-only snapshot(s) follow the common anchor; automatic rollback and deletion are forbidden` });
+  const sourceSnapshots = new Map(observed.sourceSnapshots.map(item => [item.guid, item]));
+  const sourceGuids = new Set([...sourceSnapshots.keys(), ...observed.sourceBookmarks.map(item => item.guid)]);
+  // OpenZFS accepts a bookmark on the sender only. Order anchors by receiver-local TXG.
+  const anchor = observed.destinationSnapshots.filter(snapshot => sourceGuids.has(snapshot.guid))
+    .sort((a, b) => b.createdTxg - a.createdTxg || a.guid.localeCompare(b.guid))[0];
+  const commonAnchorGuid = anchor?.guid ?? null;
+  if (anchor) findings.push({ severity: 'info', code: 'common-anchor', subject: anchor.guid, detail: 'receiver snapshot matches a sender snapshot or bookmark' });
+  else if (observed.destinationSnapshots.length > 0 || observed.destinationBookmarks.length > 0) findings.push({ severity: 'blocked', code: 'common-anchor-missing', subject: observed.destination.dataset, detail: 'populated destination has no snapshot matching a sender base; explicit reseed review is required' });
+
+  let receiverBaseCurrent = false;
+  if (anchor) {
+    const newerSnapshot = observed.destinationSnapshots.some(snapshot =>
+      snapshot.guid !== anchor.guid && snapshot.createdTxg >= anchor.createdTxg);
+    const anchorWrites = observed.destination.anchorWrites;
+    if (newerSnapshot) {
+      findings.push({ severity: 'blocked', code: 'destination-diverged', subject: observed.destination.dataset, detail: 'receiver has another snapshot not proven older than the common anchor; automatic rollback and deletion are forbidden' });
+    }
+    if (anchorWrites?.snapshotGuid !== anchor.guid) {
+      findings.push({ severity: 'blocked', code: 'receiver-head-unverified', subject: observed.destination.dataset, detail: 'the receiver must report written bytes relative to the exact common snapshot GUID' });
+    } else if (anchorWrites.writtenBytes > 0) {
+      findings.push({ severity: 'blocked', code: 'destination-diverged', subject: observed.destination.dataset, detail: 'receiver has writes after the common snapshot; preserve those writes and investigate before retrying' });
+    } else {
+      receiverBaseCurrent = !newerSnapshot;
+    }
   }
   for (const hold of observed.holds) findings.push({ severity: 'info', code: 'dependency-preserved', subject: hold.snapshotGuid, detail: `preserve hold tags: ${[...new Set(hold.tags)].sort().join(', ')}` });
   for (const bookmark of observed.destinationBookmarks) findings.push({ severity: 'info', code: 'dependency-preserved', subject: bookmark.name, detail: 'preserve destination bookmark as replication history' });
@@ -173,7 +217,17 @@ export function planSyncoidAdmission(policyInput: unknown, observationInput: unk
   let resumeTokenDigest: string | null = null;
   if (observed.resumeToken) {
     const token = observed.resumeToken;
-    if (token.sourceDatasetGuid !== policy.source.datasetGuid || token.destinationDatasetGuid !== policy.destination.datasetGuid || !sourceGuids.has(token.baseGuid) || !destinationGuids.has(token.baseGuid) || !sourceGuids.has(token.targetGuid)) findings.push({ severity: 'blocked', code: 'resume-invalid', subject: policy.destination.dataset, detail: 'resume token is not bound to this dataset pair, a common base, and its source target history' });
+    const target = sourceSnapshots.get(token.targetGuid);
+    const baseTxg = token.baseGuid === null ? undefined :
+      sourceSnapshots.get(token.baseGuid)?.createdTxg ??
+      observed.sourceBookmarks.find(bookmark => bookmark.guid === token.baseGuid)?.createdTxg;
+    const baseMatches = token.baseGuid === null
+      ? observed.destination.historyMode === 'empty' && observed.destinationSnapshots.length === 0 &&
+        observed.destinationBookmarks.length === 0
+      : receiverBaseCurrent && token.baseGuid === commonAnchorGuid && target !== undefined &&
+        baseTxg !== undefined && target.createdTxg > baseTxg;
+    if (token.sourceDatasetGuid !== policy.source.datasetGuid || token.destinationDatasetGuid !== policy.destination.datasetGuid ||
+        !baseMatches || !target) findings.push({ severity: 'blocked', code: 'resume-invalid', subject: policy.destination.dataset, detail: 'resume token must match this dataset pair and target an existing sender snapshot newer than the current base, or use empty initial receiver history' });
     else {
       resumeTokenDigest = token.tokenDigest;
       findings.push({ severity: 'info', code: 'resume-ready', subject: policy.destination.dataset, detail: 'validated resumable receive token is preferred over starting another transfer' });

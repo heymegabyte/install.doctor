@@ -35,14 +35,12 @@ jobs:
           npm --prefix packages/aid-core ci --ignore-scripts --no-audit --no-fund
           npm --prefix packages/control-plane ci --ignore-scripts --no-audit --no-fund
           npm --prefix packages/installer-engine ci --ignore-scripts --no-audit --no-fund
-      - name: Verify disposable profile and target authorization composition
+      - name: Verify the Worker and disposable product composition
         env:
           DESKTOP_TOOLS_COMPOSITION_RECEIPT: ${{ runner.temp }}/disposable-composition-receipt.json
         run: |
-          npm --prefix packages/aid-core run build
-          npm --prefix packages/installer-engine run build
-          npm --prefix packages/control-plane run check
-          node --test packages/control-plane/test/disposable-product-composition.test.mjs
+          npm --prefix packages/aid-core test
+          npm --prefix packages/control-plane test
       - name: Upload non-promotable disposable composition receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -117,7 +115,8 @@ jobs:
         run: bash scripts/test-bootstrap-upgrade-acceptance.sh
 
   linux-offline-sandbox:
-    runs-on: ubuntu-latest
+    # This native canary depends on the OS layout of trusted executables.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -138,6 +137,7 @@ jobs:
           npm --prefix packages/installer-engine ci --ignore-scripts --no-audit --no-fund
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends bubblewrap
+          stat --format='%F %u %a %N' /usr/bin/bwrap /usr/bin/readlink
           if sysctl kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi

@@ -1,14 +1,17 @@
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 
 const sourceRoot = new URL("../home/dot_local/bin/", import.meta.url);
 const hook = new URL("post-installx/executable_post-nexus-cache.sh", sourceRoot);
-const proxy = readFileSync(new URL("executable_megabyte-local-proxy.ts", sourceRoot), "utf8");
+const proxy = readFileSync(new URL("executable_megabyte-local-proxy.ts", sourceRoot));
 const current = readFileSync(hook, "utf8");
-const marker = /(^cat <<'TSEOF' > "\$HOME\/\.local\/bin\/megabyte-local-proxy\.ts"\n)[\s\S]*?(^TSEOF$)/m;
-if (!marker.test(current) || /^TSEOF$/m.test(proxy)) {
-  throw new Error("Cannot locate or safely update the Nexus proxy heredoc");
+const marker = /^proxy_sha256="[a-f0-9]{64}"$/gm;
+if (current.match(marker)?.length !== 1) {
+  throw new Error("Expected exactly one managed proxy digest in the Nexus hook");
 }
-const expected = current.replace(marker, (_match, opening, closing) => opening + proxy + closing);
+// Chezmoi owns both executables. The hook checks the live process before writing package routes.
+const digest = createHash("sha256").update(proxy).digest("hex");
+const expected = current.replace(marker, 'proxy_sha256="' + digest + '"');
 if (process.argv.includes("--write")) {
   writeFileSync(hook, expected);
 } else if (expected !== current) {

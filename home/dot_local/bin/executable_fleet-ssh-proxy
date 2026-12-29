@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+set +x
+
+if (( $# < 2 || $# > 3 )) || [[ ! -x "$1" || ( $# == 3 && "$3" != --cloudflare-only ) ]]; then
+  printf 'Usage: fleet-ssh-proxy <cloudflared-path> <enrolled-ssh-hostname> [--cloudflare-only]\n' >&2
+  exit 2
+fi
+
+case "$2" in
+  ssh-legion.megabyte.space) scope=LEGION; lan=10.0.0.143 ;;
+  ssh-coolify.megabyte.space) scope=COOLIFY; lan=10.0.0.155 ;;
+  ssh-omen.megabyte.space) scope=OMEN; lan=10.0.0.161 ;;
+  ssh-zen.megabyte.space) scope=ZEN; lan=10.0.0.162 ;;
+  *) printf 'The SSH endpoint has no enrolled credential scope.\n' >&2; exit 2 ;;
+esac
+
+connect_timeout=-w
+if [[ "$(uname -s)" == Darwin ]]; then connect_timeout=-G; fi
+if (( $# == 2 )) && nc -z "$connect_timeout" 2 "$lan" 22 >/dev/null 2>&1; then
+  exec nc "$lan" 22
+fi
+
+unset TUNNEL_SERVICE_TOKEN_ID TUNNEL_SERVICE_TOKEN_SECRET
+if command -v get-secret >/dev/null 2>&1 &&
+   client_id=$(get-secret "CF_ACCESS_SSH_${scope}_CLIENT_ID" 2>/dev/null) &&
+   client_secret=$(get-secret "CF_ACCESS_SSH_${scope}_CLIENT_SECRET" 2>/dev/null) &&
+   [[ -n "$client_id" && -n "$client_secret" ]]; then
+  export TUNNEL_SERVICE_TOKEN_ID="$client_id"
+  export TUNNEL_SERVICE_TOKEN_SECRET="$client_secret"
+fi
+exec "$1" access ssh --hostname "$2"

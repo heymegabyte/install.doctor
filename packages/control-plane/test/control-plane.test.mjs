@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { z } from 'zod';
 import { DeviceAuthorizationRequestSchema } from '../../aid-core/dist/device-authorization.js';
-import { blueprintDigest, exportMarkdown } from '../../aid-core/dist/core.js';
+import { blueprintDigest, exportMarkdown, validateEnvironment } from '../../aid-core/dist/core.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distIndexPath = path.resolve(__dirname, '../dist/index.js');
@@ -2354,6 +2354,45 @@ void test('Persisted blueprint preview detects stale revisions without changing 
   const proposal = z.looseObject({ applied: z.literal(false), desiredDigest: z.string(), changes: z.array(z.unknown()) });
   assert.deepEqual(proposal.parse(await expected.json()).changes, []);
   assert.deepEqual(persisted.parse(await (await app.fetch(new Request(currentUrl, { headers }), env)).json()), before);
+});
+
+void test('desired-state summary includes effective role and machine packages', async () => {
+  const app = await loadWorkerApp();
+  const fixture = path.resolve(__dirname, '../../aid-core/test/fixtures/environment-v2.json');
+  const blueprint = validateEnvironment(JSON.parse(fs.readFileSync(fixture, 'utf8')));
+  assert.equal(blueprint.schemaVersion, 2);
+  assert.ok(blueprint.roles[0]);
+  assert.ok(blueprint.machines[0]);
+  blueprint.defaults.packages.push('test-removed-package');
+  blueprint.roles[0].packages.push('test-role-package');
+  blueprint.machines[0].packageOverrides.add.push('test-machine-package');
+  for (const machine of blueprint.machines) {
+    machine.packageOverrides.remove.push('test-removed-package');
+  }
+  const row = { markdown: exportMarkdown(blueprint), updated_at: '2026-11-26T00:00:00Z' };
+  const db = {
+    prepare() {
+      return {
+        /** @param {string} tenant */
+        bind(tenant) {
+          assert.equal(tenant, 'tenant-overlay');
+          return { first: () => Promise.resolve(row) };
+        },
+      };
+    },
+  };
+  const response = await app.fetch(new Request(
+    'https://app.install.doctor/api/environment/current?tenant=tenant-overlay',
+    { headers: { authorization: `Bearer ${TEST_ENV.AID_ADMIN_TOKEN}` } }
+  ), { ...TEST_ENV, DB: db });
+  assert.equal(response.status, 200);
+  const { summary } = z.looseObject({
+    summary: z.looseObject({ unknownPackages: z.array(z.string()) }),
+  }).parse(await response.json());
+  assert.deepEqual(summary.unknownPackages.filter(name => name.startsWith('test-')), [
+    'test-machine-package',
+    'test-role-package',
+  ]);
 });
 
 void test('Control Plane security: desired-state metadata is authenticated and requests are bounded/correlated', async () => {

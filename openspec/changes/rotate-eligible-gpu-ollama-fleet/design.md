@@ -36,3 +36,28 @@ See `proposal.md` for motivation and `specs/gpu-ollama-fleet/spec.md` for requir
 3. Preview the LiteLLM route diff, add exactly one Omen deployment beside the existing Legion deployment, and run bounded inference plus desktop coexistence checks.
 4. Confirm Zen remains excluded from Ollama while repairing its separate Coolify connectivity through the owning workflow.
 5. Roll back by removing only the reconciler-owned Omen route and disabling its reconciler-owned Ollama service; preserve models, logs, desktop services, host-specific tunnel configuration, and the last known-good Legion route for diagnosis.
+
+New reconciler entries match the deployed admission proxy's two-slot
+limit and cap inherited Qwen context at 4,096 tokens. These are
+per-deployment hints in LiteLLM. The origin still owns its aggregate
+slot enforcement across aliases. Existing rows are left untouched by
+the enrollment helper. A catalog must be selected by the designated
+controller and checked from the gateway network.
+
+For a catalog write from the gateway network, use `--require-ready`
+with the existing gateway token and a trusted
+`OLLAMA_GATEWAY_ADMISSION_ORIGINS` list. The probe sends credentials
+only to an exact approved origin, rejects redirects, and requires an
+authenticated ready response within five seconds. Challenge and drain
+fixtures verified byte-identical catalog preservation. Full nodes are
+also rejected. Use --plan for a read-only count. --offline-stage is
+limited to a separately named disposable *.staged.yaml copy. A
+successful one-time probe
+does not remove previously enrolled nodes or continuously enforce
+availability during inference.
+
+The active write also probes authenticated `/api/show` for the
+exact template model within the same five-second deadline. The
+managed origin checks its model allowlist and pinned local inventory
+on that route. This prevents a ready node selected for a smaller
+subset from entering an incompatible alias.

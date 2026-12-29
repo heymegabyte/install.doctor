@@ -47,30 +47,17 @@ mkdir -m 0700 "$REPOSITORY" "$RELEASE_PARENT" "$RUNTIME_DIR" "$TOOLS"
 # committed desired-state inputs. The canary still replaces every mutating
 # executable with a hermetic fixture, so this proves provenance and source-tree
 # structure without installing any real package or rendering local secrets.
+# Include the tracked inventories consumed by the aid-core source verification gate.
 git -C "$ROOT" archive --format=tar HEAD -- .chezmoiroot home software.yml \
+  config/fleet/host-data-coverage.json \
+  config/infisical/desktop-tools-identity-estate.json \
+  config/infisical/offline-secret-exceptions.json \
   | tar -xf - -C "$REPOSITORY"
 mkdir -p "$REPOSITORY/packages/control-plane/src"
 cp "$ROOT/scripts/provision.sh" "$REPOSITORY/provision.sh"
 cp "$ROOT/packages/installer-engine/dist/install-doctor-engine.mjs" "$REPOSITORY/install-doctor-engine.mjs"
-cp "$ROOT/packages/control-plane/src/catalog.json" "$REPOSITORY/packages/control-plane/src/catalog.json"
-# The real desired-state hook files remain at their canonical paths and are
-# therefore covered by the signed source commit. Keep the hermetic canary from
-# selecting those host-mutating hooks by making their catalog entries lazy in
-# this fixture only; bootstrap executables themselves are supplied by mocks.
-node - "$REPOSITORY/packages/control-plane/src/catalog.json" <<'NODE'
-const fs = require('node:fs');
-const file = process.argv[2];
-const catalog = JSON.parse(fs.readFileSync(file, 'utf8'));
-for (const entry of catalog) {
-  if (!['mise', 'rclone'].includes(entry.name)) continue;
-  entry.preload = false;
-  entry.loadPolicy = 'lazy';
-  entry.loadRationale = 'default-lazy';
-  entry.deliveryMode = 'lazy';
-  delete entry.preloadReason;
-}
-fs.writeFileSync(file, `${JSON.stringify(catalog, null, 2)}\n`);
-NODE
+# Keep the real hooks in signed source while deferring their eager execution in the fixture.
+node "$ROOT/scripts/write-bootstrap-acceptance-catalog.mjs" "$REPOSITORY/packages/control-plane/src/catalog.json"
 (cd "$ROOT" && tar --exclude='node_modules' --exclude='dist' -cf - packages/aid-core packages/installer-engine) \
   | (cd "$REPOSITORY" && tar -xf -)
 chmod 0700 "$REPOSITORY/provision.sh" "$REPOSITORY/install-doctor-engine.mjs"
@@ -172,6 +159,8 @@ case "$url" in
   https://desktop.tools/releases/acceptance/desktop-tools-supervisor.mjs) source=/fixture/release/desktop-tools-supervisor.mjs ;;
   https://desktop.tools/releases/acceptance/desktop-tools-tools.tar.gz) source=/fixture/release/desktop-tools-tools.tar.gz ;;
   https://desktop.tools/releases/acceptance/release.sbom.json) source=/fixture/release/release.sbom.json ;;
+  https://desktop.tools/releases/acceptance/release.spdx.json) source=/fixture/release/release.spdx.json ;;
+  https://desktop.tools/releases/acceptance/release.exploitability.json) source=/fixture/release/release.exploitability.json ;;
   https://desktop.tools/releases/acceptance/release.provenance.json) source=/fixture/release/release.provenance.json ;;
   https://desktop.tools/releases/acceptance/THIRD_PARTY_LICENSES.txt) source=/fixture/release/THIRD_PARTY_LICENSES.txt ;;
   https://desktop.tools/releases/acceptance/opencode.lock.json) source=/fixture/release/opencode.lock.json ;;
@@ -552,7 +541,7 @@ case "$(uname -m)" in
   *) printf 'unsupported acceptance architecture\n' >&2; exit 88 ;;
 esac
 for artifact in manifest manifest.sig provision.sh desktop-tools-engine.mjs catalog.json "opencode-$runtime_platform.tar.gz" \
-  desktop-tools-supervisor.mjs desktop-tools-tools.tar.gz release.sbom.json release.provenance.json \
+  desktop-tools-supervisor.mjs desktop-tools-tools.tar.gz release.sbom.json release.spdx.json release.exploitability.json release.provenance.json \
   THIRD_PARTY_LICENSES.txt opencode.lock.json broker-approval-signer-delegation.json; do
   grep -Fxq "https://desktop.tools/releases/acceptance/$artifact" "$HOME/release-requests.log" \
     || { printf 'signed stage zero never fetched %s\n' "$artifact" >&2; exit 88; }

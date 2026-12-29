@@ -7,10 +7,17 @@ set -euo pipefail
 
 usage() {
   cat >&2 <<'EOF'
-Usage: reconcile-litellm-ollama-fleet.sh CONFIG --api-base URL --rpm NUMBER [--template-model MODEL]
+Usage: reconcile-litellm-ollama-fleet.sh CONFIG --api-base URL --rpm NUMBER [--template-model MODEL] MODE
 
 Adds one deployment per model alias that already has an exact template
 (default: ollama_chat/qwen2.5:7b-instruct). Prints the number added.
+
+--require-ready first verifies the unauthenticated origin response, then checks
+/admissionz and the selected local model with OLLAMA_GATEWAY_TOKEN. Set
+OLLAMA_GATEWAY_ADMISSION_ORIGINS to a comma-separated list of trusted
+origins before running from the gateway network.
+--plan prints the count without modifying the catalog.
+--offline-stage edits only a disposable *.staged.yaml catalog copy.
 EOF
 }
 
@@ -25,6 +32,7 @@ shift
 api_base=
 rpm=
 template_model=
+mode=
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -46,6 +54,11 @@ while [ "$#" -gt 0 ]; do
       template_model=$2
       shift 2
       ;;
+    --require-ready|--plan|--offline-stage)
+      [ -z "$mode" ] || die 'select exactly one catalog mode'
+      mode=$1
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -55,6 +68,14 @@ while [ "$#" -gt 0 ]; do
 done
 
 [ -n "$template_model" ] || template_model="ollama_chat/qwen2.5:7b-instruct"
+
+[ -n "$mode" ] || die 'select --require-ready, --plan, or --offline-stage'
+if [ "$mode" = --offline-stage ]; then
+  case "$config" in
+    *.staged.yaml) ;;
+    *) die '--offline-stage requires a *.staged.yaml catalog copy' ;;
+  esac
+fi
 
 [ -n "$api_base" ] || die '--api-base is required'
 [ -n "$rpm" ] || die '--rpm is required'
@@ -78,8 +99,80 @@ case "$api_base" in
   *[[:space:]]*|*'#'*|*'?'*) die '--api-base contains unsupported URL characters' ;;
 esac
 
-python3 - "$config" "$api_base" "$rpm" "$template_model" <<'PY'
+if [ "$mode" = --require-ready ]; then
+  command -v node >/dev/null 2>&1 || die 'node is required for the admission probe'
+  node --input-type=module - "$api_base" "$template_model" <<'JS_PROBE'
+const reject = (message) => {
+  console.error("reconcile-litellm-ollama-fleet: " + message);
+  process.exit(2);
+};
+let requested;
+try {
+  requested = new URL(process.argv[2]);
+} catch {
+  reject("invalid admission origin");
+}
+const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(requested.hostname);
+const approved = (process.env.OLLAMA_GATEWAY_ADMISSION_ORIGINS ?? "").split(",").map(value => value.trim());
+if (process.argv[2] !== requested.origin ||
+    !approved.includes(requested.origin) ||
+    !(requested.protocol === "https:" || (requested.protocol === "http:" && loopback))) {
+  reject("admission probe requires an explicitly approved origin");
+}
+const token = process.env.OLLAMA_GATEWAY_TOKEN;
+if (!token) reject("OLLAMA_GATEWAY_TOKEN is required for the admission probe");
+const model = /^ollama(?:_chat)?\/([a-z0-9][a-z0-9_.:/-]{0,127})$/.exec(process.argv[3])?.[1];
+if (!model) reject("the admission probe requires a named Ollama template model");
+const headers = { Authorization: "Bearer " + token };
+const signal = AbortSignal.timeout(5000);
+const admissionUrl = new URL("/admissionz", requested);
+try {
+  const anonymous = await fetch(admissionUrl, { redirect: "manual", signal });
+  if (anonymous.status !== 401 ||
+      !/^application\/json(?:[; ]|$)/i.test(anonymous.headers.get("content-type") ?? "")) {
+    await anonymous.body?.cancel();
+    reject("origin preflight did not reach the bearer boundary (HTTP " + anonymous.status + "); no origin credential sent");
+  }
+  const denial = await anonymous.json().catch(() => null);
+  if (denial?.error !== "Unauthorized: valid Bearer token required") {
+    reject("origin preflight did not return the expected bearer denial; no origin credential sent");
+  }
+} catch {
+  reject("origin preflight transport failed; no origin credential sent");
+}
+try {
+  const response = await fetch(admissionUrl, {
+    headers,
+    redirect: "error",
+    signal,
+  });
+  if (response.status !== 200) reject("origin admission returned HTTP " + response.status);
+  const status = await response.json();
+  if (status?.available !== true || status?.draining !== false ||
+      !Number.isSafeInteger(status?.inFlight) || status.inFlight < 0 || status.inFlight >= 2) {
+    reject("origin admission did not report ready");
+  }
+  const modelStatus = await fetch(new URL("/api/show", requested), {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ model }),
+    redirect: "error",
+    signal,
+  });
+  await modelStatus.body?.cancel();
+  if (modelStatus.status !== 200 ||
+      !/^application\/json(?:[; ]|$)/i.test(modelStatus.headers.get("content-type") ?? "")) {
+    reject("origin did not admit the selected model (HTTP " + modelStatus.status + ")");
+  }
+} catch {
+  reject("authenticated origin admission probe failed");
+}
+JS_PROBE
+fi
+
+python3 - "$config" "$api_base" "$rpm" "$template_model" "$mode" <<'PY'
 import copy
+import fcntl
 import os
 import re
 import stat
@@ -89,16 +182,33 @@ from urllib.parse import urlparse
 
 import yaml
 
-path, api_base, rpm_text, template_model = sys.argv[1:]
+path, api_base, rpm_text, template_model, mode = sys.argv[1:]
 rpm = int(rpm_text)
 host_part = urlparse(api_base).hostname or api_base
 origin_slug = re.sub(r"[^a-z0-9]+", "-", host_part.lower()).strip("-") or "node"
 
+directory = os.path.dirname(os.path.abspath(path))
 try:
-    with open(path, "r", encoding="utf-8") as stream:
+    directory_descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(directory_descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    raise SystemExit("reconcile-litellm-ollama-fleet: another catalog reconciliation is active")
+except OSError:
+    raise SystemExit("reconcile-litellm-ollama-fleet: cannot lock the catalog directory")
+
+def revision(details):
+    return (details.st_dev, details.st_ino, details.st_size,
+            details.st_mtime_ns, details.st_ctime_ns)
+
+try:
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "r", encoding="utf-8") as stream:
+        original = os.fstat(stream.fileno())
+        if not stat.S_ISREG(original.st_mode):
+            raise SystemExit("reconcile-litellm-ollama-fleet: catalog must be a regular file")
         document = yaml.safe_load(stream)
-except (OSError, UnicodeError, yaml.YAMLError) as error:
-    raise SystemExit(f"reconcile-litellm-ollama-fleet: cannot read valid YAML: {error}")
+except (OSError, UnicodeError, yaml.YAMLError):
+    raise SystemExit("reconcile-litellm-ollama-fleet: cannot read valid catalog YAML")
 
 if not isinstance(document, dict):
     raise SystemExit("reconcile-litellm-ollama-fleet: YAML root must be a mapping")
@@ -135,7 +245,8 @@ for alias, template in templates.items():
     params["rpm"] = rpm
     params.setdefault("input_cost_per_token", 0.0)
     params.setdefault("output_cost_per_token", 0.0)
-    params["max_parallel_requests"] = 4 if "macbook" in api_base.lower() else 8
+    # Fleet origins enforce two active requests for the entire node.
+    params["max_parallel_requests"] = 2
     model_info = deployment.setdefault("model_info", {})
     if isinstance(model_info, dict):
         if model_info.get("mode") == "embedding":
@@ -144,35 +255,37 @@ for alias, template in templates.items():
             params.setdefault("timeout", 180)
             params.setdefault("stream_timeout", 45)
             if "qwen2.5" in template_model:
-                params.setdefault("num_ctx", 32768)
+                context = params.get("num_ctx", 4096)
+                if type(context) is not int or context < 1:
+                    raise SystemExit(f"reconcile-litellm-ollama-fleet: invalid num_ctx for {alias}")
+                params["num_ctx"] = min(context, 4096)
         if "id" in model_info:
             model_info["id"] = f"{alias}-{origin_slug}"
         model_info.setdefault("tags", ["local", "ollama", "gpu"])
         model_info.pop("description", None)
     additions.append(deployment)
 
-if not additions:
-    print(0)
+if mode == "--plan" or not additions:
+    print(len(additions))
     raise SystemExit(0)
 
 models.extend(additions)
-directory = os.path.dirname(os.path.abspath(path))
-mode = stat.S_IMODE(os.stat(path, follow_symlinks=False).st_mode)
 temporary_path = ""
 try:
     descriptor, temporary_path = tempfile.mkstemp(prefix=".litellm-reconcile-", suffix=".yaml", dir=directory)
     with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
         yaml.safe_dump(document, stream, sort_keys=False, allow_unicode=True)
         stream.flush()
+        created = os.fstat(stream.fileno())
+        if (created.st_uid, created.st_gid) != (original.st_uid, original.st_gid):
+            os.fchown(stream.fileno(), original.st_uid, original.st_gid)
+        os.fchmod(stream.fileno(), stat.S_IMODE(original.st_mode))
         os.fsync(stream.fileno())
-    os.chmod(temporary_path, mode)
+    if revision(os.stat(path, follow_symlinks=False)) != revision(original):
+        raise SystemExit("reconcile-litellm-ollama-fleet: catalog changed before activation")
     os.replace(temporary_path, path)
     temporary_path = ""
-    directory_descriptor = os.open(directory, os.O_RDONLY)
-    try:
-        os.fsync(directory_descriptor)
-    finally:
-        os.close(directory_descriptor)
+    os.fsync(directory_descriptor)
 finally:
     if temporary_path:
         try:
