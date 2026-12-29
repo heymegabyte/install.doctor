@@ -8,3 +8,7 @@ The starting point is main at `f509f8d5`. A branch tip in this record identifies
 - Combine the cache routing and system service changes with the current local proxy identity checks, asynchronous Cargo cache and credential boundary. Preserve the stricter package checks and machine-bound identity controls on main.
 - Keep production workflow admission and release identity binding on master. Changing these controls needs a separate verified rollout. Keep the protected branch available to existing consumers.
 - The installer passed 660 checks with 12 platform skips. All 249 aid-core checks, the control plane suites, proxy checks, ten host fixtures and five release suites passed. These checks used synthetic data and dry runs. No host or production deployment was performed.
+
+## Provisioning and service corrections
+
+- #210 `fix/alert-hygiene-postfix-disk` (`f3ebcad6`) — The disk and Postfix templates match the local correction at bf44a08d. The Netdata fail-closed fixture passes.
