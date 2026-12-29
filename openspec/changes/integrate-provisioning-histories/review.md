@@ -48,3 +48,4 @@ The starting point is main at `f509f8d5`. A branch tip in this record identifies
 - `22_samba_mac` (`32eaaa6d`) — The current post-samba hook uses quoted share paths and explicit guest and read settings for private, public and user shares. Avoid the obsolete system launchctl load command.
 - #50 `23_envchain` (`8d9a978b`) — The accepted importer from #63 is now the post-envchain hook. It enumerates the secret directory and handles the default namespace, replacing the older generated per-key shell commands.
 - #52 `25_wazuh_join` (`dc2f5e3c`) — 9bf7c0a2 moved enrollment to the post-install hook. The active WAZUH_MANAGER export and service entry remain. Preserve the subsequent signed desired-state and secret descriptor requirements in post-wazuh.
+- #70 `38_github-runner` (`219640c7`) — The active post-github-runners hook explicitly rejects the former token and unowned cleanup flow until typed enrollment is available. All seven fail-closed cases passed.
