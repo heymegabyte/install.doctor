@@ -204,6 +204,18 @@ let lines = [];
 try { lines = fs.readFileSync(file, "utf8").split(/\r?\n/); } catch {}
 const filtered = lines.filter((l) => l && !/^(registry=|cache=|store-dir=)/.test(l));
 filtered.push("registry=" + reg, "cache=" + cache);
+if (process.env.NEXUS_NPM_TOKEN) {
+  // Keep explicit scope overrides. Only record the variable reference, never the token.
+  const group = ".megabyte.space/repository/npm-group/";
+  for (const scope of ["@theme.tools", "@theme-tools"]) {
+    const key = scope + ":registry=";
+    if (!filtered.some(line => line.trimStart().startsWith(key))) filtered.push(key + "https://registry" + group);
+  }
+  for (const host of ["registry", "nexus"]) {
+    const key = "//" + host + group + ":_authToken=";
+    if (!filtered.some(line => line.trimStart().startsWith(key))) filtered.push(key + "${NEXUS_NPM_TOKEN}");
+  }
+}
 fs.writeFileSync(file, filtered.join("\n") + "\n");
 ' "$npmrc_target" "${LOCAL_PROXY_BASE}/repository/npm-group/" "${CACHE_ROOT}/packages/npm" || log_warn "npmrc update skipped for $npmrc_target"
 done
