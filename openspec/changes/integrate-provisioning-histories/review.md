@@ -55,3 +55,4 @@ The starting point is main at `f509f8d5`. A branch tip in this record identifies
 - #75 `68_system_mails` (`55f9da66`) — The active post-postfix hook resolves PRIMARY_EMAIL, configures root forwarding and regenerates the aliases database. The old unconditional sed command would overwrite the managed configuration.
 - #104 `78_79_vim_nvim_err` (`baeebe9d`) — 2f1c785c moves Vim history to XDG state and keeps the editor startup checks. The old CoC configuration path is obsolete after plugin pruning. All seven editor cases passed.
 - `7_samba` (`e90562d1`) — 8e74e721 merged Samba support. Six file versions have exact historical matches. Current host data resolves SAMBA_NETBIOS_NAME and SAMBA_WORKGROUP and uses the portable WORKGROUP default.
+- #124 `87_blocky` (`a661aad9`) — 81e774dc integrated the service and DNS configuration, now under the system tree with a Homebrew link. Retain the Netdata fail-closed rule for unmanaged collector mutations.
