@@ -23,3 +23,4 @@ The starting point is main at `f509f8d5`. A branch tip in this record identifies
 - #60 `30_android_sdk` (`f0bb8d18`) — Merged at 2de71965. 1 of 1 path versions match the accepted tree or source history.
 - #61 `32_gitomatic` (`8c94e13b`) — Merged at 836af2b9. 4 of 5 path versions match the accepted tree or source history. The remaining edits match the accepted patch.
 - `3_coc_extensions` (`ba99494e`) — All 4 changed file versions already appear on main at 5eb80fab. Keep the newer revisions.
+- #71 `45_netdata_plugins` (`4a3ab3d8`) — Merged at b2311d02. 1 of 3 path versions match the accepted tree or source history. The remaining edits match the accepted patch.
