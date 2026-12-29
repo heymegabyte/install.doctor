@@ -12,3 +12,4 @@ The starting point is main at `f509f8d5`. A branch tip in this record identifies
 ## Provisioning and service corrections
 
 - #210 `fix/alert-hygiene-postfix-disk` (`f3ebcad6`) — The disk and Postfix templates match the local correction at bf44a08d. The Netdata fail-closed fixture passes.
+- #58 `28_glusterfs` (`9b734b37`) — Integrate the Linux-only, opt-in SRV hook and its synthetic tests. Hosts using the provisioning engine, existing pool members and default installs skip the hook.
