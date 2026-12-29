@@ -58,3 +58,9 @@ The starting point is main at `f509f8d5`. A branch tip in this record identifies
 - #124 `87_blocky` (`a661aad9`) — 81e774dc integrated the service and DNS configuration, now under the system tree with a Homebrew link. Retain the Netdata fail-closed rule for unmanaged collector mutations.
 - #184 `MEG-96-vagrant-setup-link-dead` (`b54ae01b`) — 2bf5eaa7 and b9ce43cb removed the dead redirects and references. The retirement check passed, including existing host cleanup and retained hypervisors.
 - #165 `openhands-fix-issue-159` (`ceeb0ee9`) — adc6bfff and afaba3d1 installed the reviewed Git, Docker and system examples under the local cheats directory. The proposed repository URLs are not filesystem paths.
+
+## Local checkout
+
+- Ported the optional MCP adapter from local `6b1db13b`. The four read-only tools and their checks are isolated in `packages/control-plane/adapters/public-mcp`. The adapter uses a peer dependency without adding the private archive or changing any Worker route. Its tests compare the reported inventory to the repository.
+- Thirteen cases and strict type checking passed against an isolated copy of the original 0.2.0 package. Registry access was unavailable. Publishing or activating an endpoint remains a separate release decision.
+- `09f9c08e` and `3612c6a8` are patch-equivalent to release changes `2e1c83f9` and `7e9df6c6`. Their Netdata updates are included through the protected history.

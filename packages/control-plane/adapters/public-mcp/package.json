@@ -1,0 +1,16 @@
+{
+  "name": "@install-doctor/public-mcp",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.mjs"
+  },
+  "peerDependencies": {
+    "@theme.tools/mcp-worker": "^0.2.0",
+    "hono": ">=4",
+    "zod": "^4.6.7"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
