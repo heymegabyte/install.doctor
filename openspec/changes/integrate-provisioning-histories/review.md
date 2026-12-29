@@ -51,3 +51,4 @@ The starting point is main at `f509f8d5`. A branch tip in this record identifies
 - #70 `38_github-runner` (`219640c7`) — The active post-github-runners hook explicitly rejects the former token and unowned cleanup flow until typed enrollment is available. All seven fail-closed cases passed.
 - #65 `46_47_dotfiles_in_home` (`e440cfe3`) — The active ZSH_COMPDUMP export, parent directory creation and completion cache path use the requested XDG_CACHE_HOME fallback under .cache/zsh.
 - #64 `49_nvim_error` (`9724be0f`) — The old Flatpak symlink and appended init workaround has been replaced by 53ad59c8. The Vim and Neovim installer uses immutable archives. All seven editor cases passed.
+- `5_endlessh` (`d85c61a1`) — 102346ce accepted the old Endlessh setup under the universal hook. ee92f303 moved that implementation into the catalog. Retain the catalog path and omit obsolete direct edits to the vendor unit.
