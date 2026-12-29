@@ -159,10 +159,14 @@ if printf '%s' "$HOOK_OUT" | grep -q 'glrt-minted-fixture'; then
 else
   pass 'B5d the minted runner token never reaches stdout/stderr'
 fi
-if [ -f "$GITLAB_RUNNER_CONFIG" ] && [ "$(stat -c '%a' "$GITLAB_RUNNER_CONFIG")" = 600 ]; then
+config_mode=absent
+if [ -f "$GITLAB_RUNNER_CONFIG" ]; then
+  config_mode=$(stat -c '%a' "$GITLAB_RUNNER_CONFIG" 2>/dev/null || stat -f '%Lp' "$GITLAB_RUNNER_CONFIG")
+fi
+if [ "$config_mode" = 600 ]; then
   pass 'B5e the runner config is written 0600'
 else
-  fail "B5e config missing or not 0600: $(stat -c '%a' "$GITLAB_RUNNER_CONFIG" 2>/dev/null || echo absent)"
+  fail "B5e config missing or not 0600: $config_mode"
 fi
 
 # B6 — idempotency: the registered name is never re-minted.
