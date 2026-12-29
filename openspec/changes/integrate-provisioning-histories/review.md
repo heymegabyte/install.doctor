@@ -52,3 +52,4 @@ The starting point is main at `f509f8d5`. A branch tip in this record identifies
 - #65 `46_47_dotfiles_in_home` (`e440cfe3`) — The active ZSH_COMPDUMP export, parent directory creation and completion cache path use the requested XDG_CACHE_HOME fallback under .cache/zsh.
 - #64 `49_nvim_error` (`9724be0f`) — The old Flatpak symlink and appended init workaround has been replaced by 53ad59c8. The Vim and Neovim installer uses immutable archives. All seven editor cases passed.
 - `5_endlessh` (`d85c61a1`) — 102346ce accepted the old Endlessh setup under the universal hook. ee92f303 moved that implementation into the catalog. Retain the catalog path and omit obsolete direct edits to the vendor unit.
+- #75 `68_system_mails` (`55f9da66`) — The active post-postfix hook resolves PRIMARY_EMAIL, configures root forwarding and regenerates the aliases database. The old unconditional sed command would overwrite the managed configuration.
