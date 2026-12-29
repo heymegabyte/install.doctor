@@ -53,3 +53,4 @@ The starting point is main at `f509f8d5`. A branch tip in this record identifies
 - #64 `49_nvim_error` (`9724be0f`) — The old Flatpak symlink and appended init workaround has been replaced by 53ad59c8. The Vim and Neovim installer uses immutable archives. All seven editor cases passed.
 - `5_endlessh` (`d85c61a1`) — 102346ce accepted the old Endlessh setup under the universal hook. ee92f303 moved that implementation into the catalog. Retain the catalog path and omit obsolete direct edits to the vendor unit.
 - #75 `68_system_mails` (`55f9da66`) — The active post-postfix hook resolves PRIMARY_EMAIL, configures root forwarding and regenerates the aliases database. The old unconditional sed command would overwrite the managed configuration.
+- #104 `78_79_vim_nvim_err` (`baeebe9d`) — 2f1c785c moves Vim history to XDG state and keeps the editor startup checks. The old CoC configuration path is obsolete after plugin pruning. All seven editor cases passed.
