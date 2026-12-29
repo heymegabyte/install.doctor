@@ -20,3 +20,4 @@ The starting point is main at `f509f8d5`. A branch tip in this record identifies
 - #42 `17_profile_backups` (`ee35d513`) — Merged at 5659eae9. 12 of 13 path versions match the accepted tree or source history. The remaining edits match the accepted patch.
 - `1_neovim` (`6937b203`) — All 4 changed file versions already appear on main at de64c748. Keep the newer revisions.
 - #63 `23_script_envchain` (`8cb2a46e`) — Merged at c6110fbf. 1 of 2 path versions match the accepted tree or source history. The remaining edits match the accepted patch.
+- #60 `30_android_sdk` (`f0bb8d18`) — Merged at 2de71965. 1 of 1 path versions match the accepted tree or source history.
