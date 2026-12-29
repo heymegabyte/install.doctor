@@ -125,3 +125,9 @@ site/node_modules/
 site/dist/
 site/.firebase/
 .claude/settings.local.json
+
+# Local lint and editor caches
+.eslintcache
+.prettiercache
+*.swp
+*.swo
