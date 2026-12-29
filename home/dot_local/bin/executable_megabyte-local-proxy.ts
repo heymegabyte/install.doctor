@@ -197,6 +197,15 @@ const privateNpmNames = new Set(
 for (const name of privateNpmNames) {
   if (!npmName.test(name)) throw new Error("MEGABYTE_NPM_PRIVATE_NAMES contains an invalid npm name");
 }
+// Retain the earlier unscoped package inventory when a host adopts the private-name policy.
+for (const item of (process.env.MEGABYTE_NPM_RESERVED_NAMES ?? "").split(",")) {
+  const name = item.trim();
+  if (!name) continue;
+  if (name.startsWith("@") || !npmName.test(name)) {
+    throw new Error("MEGABYTE_NPM_RESERVED_NAMES contains an invalid unscoped npm name");
+  }
+  privateNpmNames.add(name);
+}
 const nexusOnlyNpmScopes = new Set([
   "@theme-tools", "@theme.tools",
   ...(process.env.MEGABYTE_NPM_NEXUS_ONLY_SCOPES ?? "").split(",").map((name) => name.trim()).filter(Boolean),

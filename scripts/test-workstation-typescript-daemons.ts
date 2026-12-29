@@ -351,7 +351,7 @@ describe("Workstation TypeScript Daemons", () => {
       };
     `;
     const proc = spawn(NODE_BIN, ["--experimental-strip-types", "--import", "data:text/javascript," + encodeURIComponent(redirectPublic), LOCAL_PROXY_PATH], {
-      env: { ...process.env, MEGABYTE_LOCAL_PROXY_PORT: String(port), MEGABYTE_CACHE_ROOT: cacheDir, MEGABYTE_NEXUS_URL: nexus, CREDENTIALS_DIRECTORY: cacheDir, MEGABYTE_NPM_PRIVATE_NAMES: "reserved-fixture", MEGABYTE_NPM_NEXUS_ONLY_SCOPES: "@theme-tools" },
+      env: { ...process.env, MEGABYTE_LOCAL_PROXY_PORT: String(port), MEGABYTE_CACHE_ROOT: cacheDir, MEGABYTE_NEXUS_URL: nexus, CREDENTIALS_DIRECTORY: cacheDir, MEGABYTE_NPM_PRIVATE_NAMES: "reserved-fixture", MEGABYTE_NPM_RESERVED_NAMES: "legacy-fixture", MEGABYTE_NPM_NEXUS_ONLY_SCOPES: "@theme-tools" },
       stdio: "ignore",
     });
     children.push(proc);
@@ -359,6 +359,7 @@ describe("Workstation TypeScript Daemons", () => {
     const path = base + "/repository/npm-group/reserved-fixture";
     const headers = { accept: "application/json", authorization: "Bearer fixture-token" };
     assert.equal((await fetch(path)).status, 401);
+    assert.equal((await fetch(base + "/repository/npm-group/%6cegacy-fixture/-/fixture.tgz")).status, 401);
     assert.equal(hostedHits, 0);
     for (const expected of [403, 404, 503]) {
       status = expected;
