@@ -33,3 +33,4 @@ The starting point is main at `f509f8d5`. A branch tip in this record identifies
 - #201 `paperclip/reject-html-npm-artifacts` (`a15eca5d`) — Merged at 75b3935b. 2 of 2 path versions match the accepted tree or source history.
 - `rewrite-temp` (`0fdb5815`) — All 5 changed file versions already appear on main at 0930f712, f7979fa5. Keep the newer revisions.
 - #202 `nexus-edge-registry-integration` (`1970beb1`) — Combine the Nexus scope patch with the registry edge in local 324a5445. Use literal token references and respect existing scope overrides. Tested fresh, repeated and no-credential rendering.
+- #203 `nexus-format-groups` (`ee6fb6f6`) — Use the Go and RubyGems groups in the local adapter. Keep Go on the managed fallback path. The selected cache hook creates fresh Ruby and R profiles without replacing existing ones. Local fixtures and all 29 proxy checks passed.
