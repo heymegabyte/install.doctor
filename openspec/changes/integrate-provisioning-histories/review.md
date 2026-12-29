@@ -57,3 +57,4 @@ The starting point is main at `f509f8d5`. A branch tip in this record identifies
 - `7_samba` (`e90562d1`) — 8e74e721 merged Samba support. Six file versions have exact historical matches. Current host data resolves SAMBA_NETBIOS_NAME and SAMBA_WORKGROUP and uses the portable WORKGROUP default.
 - #124 `87_blocky` (`a661aad9`) — 81e774dc integrated the service and DNS configuration, now under the system tree with a Homebrew link. Retain the Netdata fail-closed rule for unmanaged collector mutations.
 - #184 `MEG-96-vagrant-setup-link-dead` (`b54ae01b`) — 2bf5eaa7 and b9ce43cb removed the dead redirects and references. The retirement check passed, including existing host cleanup and retained hypervisors.
+- #165 `openhands-fix-issue-159` (`ceeb0ee9`) — adc6bfff and afaba3d1 installed the reviewed Git, Docker and system examples under the local cheats directory. The proposed repository URLs are not filesystem paths.
