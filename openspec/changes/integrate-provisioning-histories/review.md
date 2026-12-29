@@ -14,3 +14,4 @@ The starting point is main at `f509f8d5`. A branch tip in this record identifies
 - #210 `fix/alert-hygiene-postfix-disk` (`f3ebcad6`) — The disk and Postfix templates match the local correction at bf44a08d. The Netdata fail-closed fixture passes.
 - #58 `28_glusterfs` (`9b734b37`) — Integrate the Linux-only, opt-in SRV hook and its synthetic tests. Hosts using the provisioning engine, existing pool members and default installs skip the hook.
 - #197 `fix/meg-1264-cua-harness-registration` (`6aea0042`) — The hook and its test are byte-identical to 1fc601c4. Keep subsequent desktop ownership, pinned install, GNOME and signed startup checks. The Cua fixture passed again.
+- #207 `fix/meg-45-sftpgo-render` (`f7740fa6`) — Restore the KMS key and escape credential and host values. A real Chezmoi fixture covers quoted strings, newlines, backslashes and both Qubes and normal DNS names.
