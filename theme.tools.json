@@ -6,6 +6,7 @@
   "consumerMode": "thin-shell",
   "canonicalUpstream": "https://github.com/heymegabyte/theme.tools",
   "runtimeAdapterPath": "src/theme-tools-thin-shell.ts",
+  "verifyCommand": "node --experimental-strip-types src/theme-tools-thin-shell.ts --verify",
   "themeTokens": {
     "background": "#060610",
     "accent": "#00E5FF",
@@ -34,6 +35,34 @@
     "@theme.tools/kb",
     "@theme.tools/status",
     "@theme.tools/dataplane"
+  ],
+  "discoveredScreensAndSectionsCount": 25,
+  "discoveredScreensAndSections": [
+    "packages/aid-core/src/agent-sandbox-policy.ts",
+    "packages/aid-core/src/broker-approval-contracts.ts",
+    "packages/aid-core/src/catalog-audit.ts",
+    "packages/aid-core/src/core.ts",
+    "packages/aid-core/src/correlated-telemetry.ts",
+    "packages/aid-core/src/device-authorization.ts",
+    "packages/aid-core/src/effective-authorization.ts",
+    "packages/aid-core/src/extension-admission.ts",
+    "packages/aid-core/src/fleet-recovery.ts",
+    "packages/aid-core/src/hardware-evidence.ts",
+    "packages/aid-core/src/host-data-coverage.ts",
+    "packages/aid-core/src/identity-authority.ts",
+    "packages/aid-core/src/infisical-workload.ts",
+    "packages/aid-core/src/installer-contracts.ts",
+    "packages/aid-core/src/offline-secret-exceptions.ts",
+    "packages/aid-core/src/operations-dashboards.ts",
+    "packages/aid-core/src/platform-support-evidence.ts",
+    "packages/aid-core/src/probabilistic-intent.ts",
+    "packages/aid-core/src/product-identity.ts",
+    "packages/aid-core/src/profile-export.ts",
+    "packages/aid-core/src/profile-resolution.ts",
+    "packages/aid-core/src/redaction.ts",
+    "packages/aid-core/src/saas-api-contracts.ts",
+    "packages/aid-core/src/software-catalog.ts",
+    "packages/aid-core/src/task-agent-compiler.ts"
   ],
   "screenAndSectionBindings": [
     {

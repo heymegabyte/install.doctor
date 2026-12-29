@@ -187,6 +187,56 @@ describe("Workstation TypeScript Daemons", () => {
     assert.match(metricsText, /megabyte_local_proxy_requests_total\{result="HIT-LOCAL-CARGO-CONFIG"\} 1/);
   });
 
+  it("serves a previously cached artifact from disk after Nexus goes offline and the proxy restarts", async () => {
+    const upstreamPort = await allocateRandomPort();
+    const proxyPort = await allocateRandomPort();
+    const cacheDir = mkdtempSync(join(tmpdir(), "mb-nexus-outage-"));
+    tempDirs.push(cacheDir);
+    const artifact = Buffer.from("locked artifact fixture");
+    const nexus = createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/octet-stream" });
+      res.end(artifact);
+    });
+    servers.push(nexus);
+    await new Promise<void>((resolve) => nexus.listen(upstreamPort, "127.0.0.1", resolve));
+
+    const base = `http://127.0.0.1:${proxyPort}`;
+    const artifactUrl = `${base}/repository/npm-group/@theme.tools/sdk/-/sdk-1.0.0.tgz`;
+    async function startProxy(): Promise<ChildProcess> {
+      const child = spawn(NODE_BIN, ["--experimental-strip-types", LOCAL_PROXY_PATH], {
+        env: {
+          ...process.env,
+          MEGABYTE_LOCAL_PROXY_PORT: String(proxyPort),
+          MEGABYTE_CACHE_ROOT: cacheDir,
+          MEGABYTE_NEXUS_URL: `http://127.0.0.1:${upstreamPort}`,
+        },
+        stdio: "ignore",
+      });
+      children.push(child);
+      await waitForHttpReady(`${base}/healthz`);
+      return child;
+    }
+
+    const firstProxy = await startProxy();
+    const warm = await fetch(artifactUrl);
+    assert.equal(warm.headers.get("x-megabyte-cache"), "MISS-VIA-NEXUS");
+    assert.deepEqual(Buffer.from(await warm.arrayBuffer()), artifact);
+    await new Promise<void>((resolve) => nexus.close(() => resolve()));
+    await new Promise<void>((resolve) => {
+      firstProxy.once("exit", () => resolve());
+      firstProxy.kill("SIGTERM");
+    });
+
+    await startProxy();
+    const cached = await fetch(artifactUrl);
+    assert.equal(cached.status, 200);
+    assert.equal(cached.headers.get("x-megabyte-cache"), "HIT-LOCAL");
+    assert.deepEqual(Buffer.from(await cached.arrayBuffer()), artifact);
+    const cold = await fetch(artifactUrl.replaceAll("1.0.0", "1.0.1"));
+    assert.equal(cold.status, 502);
+    await cold.arrayBuffer();
+  });
+
   it("rejects non-loopback listeners and unsafe Nexus origins before startup", () => {
     const cases = [
       { MEGABYTE_LOCAL_PROXY_HOST: "0.0.0.0" },

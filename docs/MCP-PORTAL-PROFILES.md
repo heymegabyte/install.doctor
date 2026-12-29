@@ -164,3 +164,19 @@ entrypoint is `--max-old-space-size=<digits>` from 128 through 65536 MiB. The
 reconciler preserves an accepted heap cap exactly. It rejects eval, require,
 loader, import, path substitution, unbounded heap values, and every unknown
 Node prefix flag before rendering a unit.
+
+## Keep rollout credentials separate
+
+A successful Wrangler Worker deploy does not prove the same login can edit an
+Access MCP Portal or purge a zone cache. Verify each authority independently.
+Use a portal-admin session for registration and a separately scoped cache-purge
+credential for the target zone. Keep both out of host-wide shell exports.
+
+When a portal connects to a first-party Worker over a static bearer credential,
+issue a dedicated token for that endpoint and a separate credential for any
+bound upstream service. Scope the Worker to one project or tenant. Keep
+platform-wide service credentials behind the Worker. Verify unauthenticated
+denial and authenticated tool discovery directly before attaching the upstream
+to a portal. Store credentials in the approved secret broker or provider secret
+store. Redact rollout logs and remove temporary secret files after provider
+readback and runtime verification.

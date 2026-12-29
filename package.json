@@ -35,7 +35,8 @@
     "test:mcp-client-reconciliation": "node scripts/test-reconcile-mcp-clients.mjs",
     "test:openclaw-mcp-automation": "node scripts/test-openclaw-mcp-automation-adapter.mjs",
     "test:openclaw-systemd-reconciler": "node scripts/test-openclaw-systemd-reconciler.mjs",
-    "validate:software": "task validate:software"
+    "validate:software": "task validate:software",
+    "verify:theme-tools": "node --experimental-strip-types src/theme-tools-thin-shell.ts --verify"
   },
   "keywords": [
     "common",
@@ -60,5 +61,11 @@
   "volta": {
     "node": "24.22.2",
     "yarn": "1.22.19"
+  },
+  "themeTools": {
+    "schemaVersion": 2,
+    "consumerMode": "thin-shell",
+    "canonicalPackages": 28,
+    "voiceProvider": "voicekit-17k-grant"
   }
 }
