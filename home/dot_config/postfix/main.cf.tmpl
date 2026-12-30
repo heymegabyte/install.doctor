@@ -2,6 +2,10 @@
 
 header_size_limit = 4096000
 inet_interfaces = loopback-only
+# Force IPv4: IPv4-only uplinks with a ULA (fd00::/8) bridge otherwise make Postfix
+# prefer IPv6, fail to reach the remote relay, and back the queue into alert storms.
+# (automated-alert-hygiene-and-hysteresis rule 5)
+inet_protocols = ipv4
 myhostname = {{ .host.domain }}
 relayhost = [{{ .host.smtp.host }}]:{{ .host.smtp.port }}
 smtp_header_checks = regexp:/etc/postfix/header_checks
