@@ -40,6 +40,7 @@ Optional runtimes and integrations are lazy by default. Selecting software does 
 
 | Variable | Default | Effect when set to `1` |
 |---|---:|---|
+| `INSTALL_DOCTOR_BACKREST` | `0` | Select the Backrest web interface for Restic on loopback port 9898. Review the managed repository and schedule before enabling the post-install hook. |
 | `INSTALL_DOCTOR_OLLAMA` | `0` | Configure the loopback Ollama service and pull the approved model on a capable host. |
 | `INSTALL_DOCTOR_OLLAMA_LOCAL_ONLY` | `0` | Disables Ollama cloud features on a selected host. On Linux, adds loopback-only native IP filtering and checks both kernel attachments with bpftool and jq. |
 | `INSTALL_DOCTOR_LITELLM_ENROLL` | `0` | Verify the managed Ollama origin on an already-enrolled host. Fleet registration runs on the authorized controller. |
