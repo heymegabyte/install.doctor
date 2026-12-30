@@ -27,6 +27,10 @@ else
   ### Linux
   # Currently, we assume the Flatpak location whenever possible
   export ANDROID_STUDIO_APPDATA="$HOME/.var/app/com.google.AndroidStudio/config/Google/AndroidStudio2023.1"
+  # Retain the Flatpak profile when both package formats are installed.
+  if [ ! -d "$ANDROID_STUDIO_APPDATA" ] && [ -d "${XDG_CONFIG_HOME:-$HOME/.config}/Google/AndroidStudio2023.1" ]; then
+    export ANDROID_STUDIO_APPDATA="${XDG_CONFIG_HOME:-$HOME/.config}/Google/AndroidStudio2023.1"
+  fi
   export ALTAIR_APPDATA="$HOME/snap/altair/current/.config/Altair GraphQL Client"
   export BRAVE_BROWSER_APPDATA="$HOME/.var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser/Default"
   export FERDIUM_APPDATA="$HOME/.var/app/org.ferdium.Ferdium/config/Ferdium"
