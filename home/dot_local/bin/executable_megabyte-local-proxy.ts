@@ -85,7 +85,9 @@ const UPSTREAM_REGISTRY_ORIGINS: Readonly<Record<string, string>> = {
   "pypi-group": "https://pypi.org",
   "pypi-proxy": "https://pypi.org",
   "pypi-files": "https://files.pythonhosted.org",
+  "go-group": "https://proxy.golang.org",
   "go-proxy": "https://proxy.golang.org",
+  "rubygems-group": "https://rubygems.org",
   "cargo-proxy": "https://index.crates.io",
   "cargo-crates-proxy": "https://static.crates.io",
   "maven-public": "https://repo1.maven.org/maven2",
@@ -257,7 +259,10 @@ function isImmutableArtifact(repositoryName: string, relativePath: string): bool
   if (repositoryName === "npm-group" || repositoryName === "npm-proxy") {
     return cleanPath.includes("/-/") && cleanPath.endsWith(".tgz");
   }
-  if (repositoryName === "go-proxy" && (cleanPath.endsWith(".info") || cleanPath.endsWith(".mod") || cleanPath.endsWith(".zip"))) {
+  if (
+    (repositoryName === "go-group" || repositoryName === "go-proxy") &&
+    (cleanPath.endsWith(".info") || cleanPath.endsWith(".mod") || cleanPath.endsWith(".zip"))
+  ) {
     return true;
   }
   return false;

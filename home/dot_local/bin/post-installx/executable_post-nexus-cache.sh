@@ -166,7 +166,7 @@ export UV_INDEX_URL="\${MEGABYTE_NEXUS_PYPI_URL:-\${MEGABYTE_LOCAL_PROXY_URL}/re
 export UV_INSECURE_HOST="127.0.0.1:${LOCAL_PROXY_PORT}"
 export POETRY_CACHE_DIR="\${MEGABYTE_CACHE_ROOT}/packages/poetry"
 export GOMODCACHE="\${MEGABYTE_CACHE_ROOT}/packages/gomod"
-export GOPROXY="\${MEGABYTE_NEXUS_GOPROXY:-\${MEGABYTE_LOCAL_PROXY_URL}/repository/go-proxy/}"
+export GOPROXY="\${MEGABYTE_NEXUS_GOPROXY:-\${MEGABYTE_LOCAL_PROXY_URL}/repository/go-group/,https://proxy.golang.org,direct}"
 export GRADLE_USER_HOME="\${MEGABYTE_CACHE_ROOT}/packages/gradle"
 export GOCACHE="\${MEGABYTE_CACHE_ROOT}/build/go-build"
 export CCACHE_DIR="\${MEGABYTE_CACHE_ROOT}/build/ccache"
@@ -309,10 +309,35 @@ done
 
 # 7. Go uses the local adapter for default module routing.
 if command -v go >/dev/null 2>&1; then
-  go env -w GOPROXY="${LOCAL_PROXY_BASE}/repository/go-proxy/" || true
+  go env -w GOPROXY="${LOCAL_PROXY_BASE}/repository/go-group/,https://proxy.golang.org,direct" || true
   go env -w GOMODCACHE="${CACHE_ROOT}/packages/gomod" || true
   go env -w GOCACHE="${CACHE_ROOT}/build/go-build" || true
 fi
+
+# 7a. RubyGems (~/.gemrc :sources: — 3-tier: local-proxy -> rubygems-group -> rubygems.org)
+backup_if_exists "$HOME/.gemrc"
+cat <<EOF > "$HOME/.gemrc"
+---
+:backtrace: false
+:bulk_threshold: 1000
+:sources:
+- ${LOCAL_PROXY_BASE}/repository/rubygems-group/
+:update_sources: true
+:verbose: true
+gem: --no-document
+EOF
+
+# 7b. R / CRAN (~/.Rprofile repos — Nexus r-group with CRAN cloud fallback)
+backup_if_exists "$HOME/.Rprofile"
+cat <<EOF > "$HOME/.Rprofile"
+# Megabyte Nexus r-group (blends hosted + proxy), CRAN cloud fallback.
+local({
+  repos <- getOption("repos")
+  repos["MEGABYTE"] <- "${NEXUS_BASE}/repository/r-group/"
+  repos["CRAN"] <- "https://cloud.r-project.org/"
+  options(repos = repos)
+})
+EOF
 
 # 8. Maven & Gradle (both standard and XDG paths)
 for m2_file in "$HOME/.m2/settings.xml" "$HOME/.config/maven/settings.xml"; do
