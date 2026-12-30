@@ -2,6 +2,10 @@
 
 The starting point is main at `f509f8d5`. A branch tip in this record identifies the history considered for integration, including patches already represented by a squash or a later revision.
 
+Of the 69 original remote branches besides main, 62 tips are included. Seven were already ancestors, and 55 have explicit merge parentage. The protected release branch stays available even though its source is integrated.
+
+The pre-existing ancestors are `12_1file` (`535da4d1`), `18_netdata_alerts` (`233589fa`), `24_gitlab_runner` (`1c5fb0a3`), `alpha` (`7d57cb4c`), `beta` (`7d57cb4c`), `next` (`7d57cb4c`), `synchronize` (`9bc59a0e`).
+
 ## Protected release history
 
 - `master` at `7e9df6c6` contributes the provisioning, package reporting, backup, network and recovery updates. Of 59 conflicting paths, 37 match earlier versions on main byte-for-byte. Keep the later revisions for those paths.
@@ -17,6 +21,9 @@ The starting point is main at `f509f8d5`. A branch tip in this record identifies
 - #207 `fix/meg-45-sftpgo-render` (`f7740fa6`) — Restore the KMS key and escape credential and host values. A real Chezmoi fixture covers quoted strings, newlines, backslashes and both Qubes and normal DNS names.
 - #122 `80_sftpgo` (`dc431003`) — The plugin already has a catalog entry. Document the required binary alongside the JumpCloud fields from #207. Keep the shared branding at 5a0bf9e9 used by both SFTPGo views. The legacy banner and Cloudflare tunnel diffs only added final newlines.
 - #198 `fix/meg-1263-private-npm-routing` (`879c60d5`) — Combine both name lists with the existing authenticated hosted-only path. Keep stronger redirect, scope, credential and cache checks. All 29 proxy tests pass including a legacy percent-encoded request.
+
+## Accepted patches and historical source
+
 - #42 `17_profile_backups` (`ee35d513`) — Merged at 5659eae9. 12 of 13 path versions match the accepted tree or source history. The remaining edits match the accepted patch.
 - `1_neovim` (`6937b203`) — All 4 changed file versions already appear on main at de64c748. Keep the newer revisions.
 - #63 `23_script_envchain` (`8cb2a46e`) — Merged at c6110fbf. 1 of 2 path versions match the accepted tree or source history. The remaining edits match the accepted patch.
@@ -35,12 +42,20 @@ The starting point is main at `f509f8d5`. A branch tip in this record identifies
 - #202 `nexus-edge-registry-integration` (`1970beb1`) — Combine the Nexus scope patch with the registry edge in local 324a5445. Use literal token references and respect existing scope overrides. Tested fresh, repeated and no-credential rendering.
 - #203 `nexus-format-groups` (`ee6fb6f6`) — Use the Go and RubyGems groups in the local adapter. Keep Go on the managed fallback path. The selected cache hook creates fresh Ruby and R profiles without replacing existing ones. Local fixtures and all 29 proxy checks passed.
 - #137 `134_dynamic_gl_runner_token` (`092e8675`) — The current opt-in hook already mints a scoped token without putting the access token on argv. Retain the group ID input and legacy token documentation. The permission assertion now understands BSD and GNU stat. All eleven offline cases pass.
+
+## Image history
+
+Validated 243 smaller PNGs against their exact input versions and pixel dimensions. Together they save 5,513,175 bytes. The changed image blobs match the selected source tips.
+
 - #200 `create-pull-request/patch-1796070132` (`75c86fd1`) — Apply 163 smaller PNGs on unchanged input files, saving 5,475,581 bytes with matching dimensions. Keep the uncompressed alternate blog image because the generated version adds visible dithering.
 - #196 `create-pull-request/patch-1795752814` (`532cfc6d`) — 158 variants have a newer compression from #200. Keep the uncompressed alternate blog image because the generated version adds visible dithering.
 - #177 `create-pull-request/patch-1793919961` (`a2f64da8`) — 158 variants have a newer compression from #200. Keep 1 subsequent removals or replacements. Keep the uncompressed alternate blog image because the generated version adds visible dithering.
 - #176 `create-pull-request/patch-1793917965` (`4a30caf6`) — 158 variants have a newer compression from #200. Keep 1 subsequent removals or replacements. Keep the uncompressed alternate blog image because the generated version adds visible dithering.
 - #175 `create-pull-request/patch-1793909989` (`165ecba3`) — 158 variants have a newer compression from #200. Keep 14 subsequent removals or replacements. Keep the uncompressed alternate blog image because the generated version adds visible dithering.
 - #170 `create-pull-request/patch-1776740599` (`dc58c524`) — Apply 80 smaller PNGs on unchanged input files, saving 37,594 bytes with matching dimensions. 158 variants have a newer compression from #200. Keep 21 subsequent removals or replacements. Keep the uncompressed alternate blog image because the generated version adds visible dithering.
+
+## Legacy provisioning paths
+
 - #120 `106_idea_plugin_err` (`a0808698`) — 0e8d9756 manually integrated the IDEA shortcut. 37f9beef later removed the old link. The current catalog uses the Community package and no longer loads the former Pieces plugin list.
 - #132 `114_rkhunter_err` (`f58b9268`) — 637a3e59 incorporated the update manually. The current post-rkhunter hook applies WEB_CMD on Linux and resolves the installed Homebrew prefix without pinning a Cellar version.
 - #135 `123_127_vim_nvim` (`f46398df`) — 53ad59c8 installs the same pinned plugins for both editors. The older draft only deletes two npm files and changes whitespace in the catalog. The current npm initializer contains no bootstrap calls. All seven editor checks passed.
@@ -64,6 +79,10 @@ The starting point is main at `f509f8d5`. A branch tip in this record identifies
 - Ported the optional MCP adapter from local `6b1db13b`. The four read-only tools and their checks are isolated in `packages/control-plane/adapters/public-mcp`. The adapter uses a peer dependency without adding the private archive or changing any Worker route. Its tests compare the reported inventory to the repository.
 - Thirteen cases and strict type checking passed against an isolated copy of the original 0.2.0 package. Registry access was unavailable. Publishing or activating an endpoint remains a separate release decision.
 - `09f9c08e` and `3612c6a8` are patch-equivalent to release changes `2e1c83f9` and `7e9df6c6`. Their Netdata updates are included through the protected history.
+- The existing local checkout at `78fc9b27` remains separate. Ported the desktop guide, credential separation notes, environment diagnostics, theme.tools verification and cache restart regression. Kept local machine identifiers, the unpublished workspace snapshot and changes to live admission out of the merged ancestry.
+
+## Additional reviewed changes
+
 - `fix-typos-and-permissions` (`d8fdf220`) — Preserve 65 active executable scripts with matching interpreters. Keep retired files absent, skip non-executable modules, preserve Node 24 and pinned workflows, and omit the unrelated write-enabled resolver. The macOS setting script exits before system changes without an explicit selection.
 - #206 `fix/meg-83-clamav-smtp` (`613300fd`) — The previous detector already used SendGrid. Move its SMTP configuration outside the rendered tree, reject unsafe permissions and preserve the local root mailbox until configured. Detection, update and quarantine fixtures use a fake transport.
 - #131 `129_app_settings_backp` (`c8651564`) — The app data variables from 1bb64483 replaced package-specific link instructions. Carry over the native profile as a fallback without rewriting existing user data or changing the preferred Flatpak profile.
@@ -71,3 +90,13 @@ The starting point is main at `f509f8d5`. A branch tip in this record identifies
 - #136 `ubuntu_fixes` (`f6eb889f`) — Installation no longer uses the old package executable, docker context or runsc download. The current launcher already corrects the Glow description. Use scoped runner registration and selected certificate effects, avoiding the earlier direct package install and global CA append. Both WARP boundary suites passed.
 - `backup-pre-reformat-20260517` (`8732e00c`) — Protect the backup’s local environment and Compose file patterns from accidental commits. Keep the current provisioning guidance and omit the empty setup lifecycle and automatic handling of key files.
 - `openhands-fix-issue-161` (`74785523`) — The 14,819-byte restic-web.tar.gz contains an HTML landing page, no gzip archive or application code. The Backrest catalog entry and hook already provide the GUI. Verified the disabled hook and the Restic writer controls.
+
+## Separate branches requiring further work
+
+- `26_elasticagent` (`2dfb30a3`) — The older Elastic enrollment installer supplies the enrollment token on the process command line.
+- `29_etcd` (`fa3b21e5`) — The proposed etcd bootstrap starts a foreground server with unauthenticated HTTP client and peer listeners. Keep cluster enrollment outside unattended provisioning.
+- `claude/grants-cloudflare-build-guide-jMkmJ` (`12db9e46`) — This unrelated grants application guide lists production resource identifiers. The owning project should decide whether to publish its environment details.
+- `dependabot/github_actions/github-actions-3319c02d10` (`95d98bf0`) — The Actions update changes pinned dependencies for the protected bootstrap, control plane and desktop release workflows. Preserve the release pins pending qualification.
+- `dependabot/npm_and_yarn/packages/aid-core/workspace-npm-947cda9303` (`36cb446d`) — The workspace update conflicts with current aid-core manifests. TypeScript 7.1.2 is outside the installed typescript-eslint 8.74.0 peer range (>=4.8.4 and <6.1.0), and the update also changes Hono to version 5.
+- `dependabot/npm_and_yarn/site/site-npm-6875c9ae95` (`6c42d652`) — The proposed site update fails type checking with the removed TypeScript 7 configuration options. After a temporary migration to bundler resolution and relative alias paths, 205 diagnostics remain. The unmodified site passes the same no-emit check.
+- `fix/meg-20-elastic-agent-enrollment` (`14aa6586`) — The replacement Elastic enrollment hook also supplies the token on the command line, opts in by default, and can force enrollment. It needs a separate credential-safe implementation.
