@@ -39,7 +39,13 @@ dist/
 .DocumentRevisions-V100
 .docusaurus/
 .DS_Store
+# Environment and machine overrides stay local to the checkout.
 .env
+.env.keys
+.env.local
+.env.*.local
+.envrc
+docker-compose.override.yml
 env/
 ENV/
 env.bak/
