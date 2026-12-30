@@ -1,0 +1,3 @@
+- [x] Reject unapproved bytes, symlinks and incorrect hosts before publishing.
+- [x] Check private destination, no-change runs, remote readback and failure signals with offline tests.
+- [x] Document scheduler integration, trust boundaries, restore checks and deployment status.
