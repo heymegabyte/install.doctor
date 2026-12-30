@@ -31,6 +31,7 @@ When selecting third-party services for official support, Install Doctor priorit
 | Integration | Description | Configuration |
 | ----------- | ----------- | ------------- |
 | [Netdata](/docs/integrations/netdata) | Real-time system monitoring dashboard | `NETDATA_TOKEN` and `NETDATA_ROOM` |
+| [Elastic Agent](/docs/integrations/elastic-agent) | Check an existing installation and optional Fleet settings locally | `node scripts/check-elastic-agent.mjs` |
 | Healthchecks | Cron job and backup monitoring | `HEALTHCHECKS_API_KEY` environment variable |
 
 ## Security
