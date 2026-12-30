@@ -16,7 +16,7 @@ OnAccessMountPath /{{- if eq .host.distro.id "darwin" -}}Users{{- else -}}home{{
 OnAccessPrevention yes
 PidFile /var/run/clamav/clamd.pid
 User clamav
-VirusEvent /etc/clamav/clamav-email
+VirusEvent /etc/clamav/clamav-email detection
 
 ExcludePath ^/quarantine/
 ExcludePath ^/opt/quarantine/

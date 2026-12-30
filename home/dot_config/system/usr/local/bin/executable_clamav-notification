@@ -1,3 +1,8 @@
-#!/usr/bin/env bash
-
-echo "There are new items for review in the system /opt/quarantine folder" | mail -s "ClamAV Quarantined Possible Malware" root
+#!/bin/bash
+# Keep the existing local recipient until the operator explicitly enables SMTP.
+if [[ ! -e /etc/clamav/alert-smtp.conf ]] && command -v mail >/dev/null 2>&1; then
+  printf '%s\n' 'There are new items for review in the system /opt/quarantine folder' |
+    mail -s 'ClamAV Quarantined Possible Malware' root
+  exit $?
+fi
+exec /etc/clamav/clamav-email quarantine
