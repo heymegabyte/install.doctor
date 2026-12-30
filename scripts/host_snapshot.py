@@ -1,5 +1,7 @@
 """Collect only reviewed, byte-identical text files for a private host repository."""
+import argparse
 import base64
+import plistlib
 import hashlib
 import json
 import os
@@ -61,9 +63,16 @@ def publish(repo, files, request=api):
         raise ValueError("unexpected destination type")
     if base64.b64decode(old["content"]) == content:
         return
-    request(route, {"message": "Update reviewed host configuration", "sha": old["sha"],
+    ack = request(route, {"message": "Update reviewed host configuration", "sha": old["sha"],
                     "content": base64.b64encode(content).decode()})
-    if base64.b64decode(request(route)["content"]) != content:
+    revision = ack.get("commit", {}).get("sha", "")
+    blob = ack.get("content", {}).get("sha", "")
+    if not all(re.fullmatch("[0-9a-f]{40}", value) for value in (revision, blob)):
+        raise ValueError("missing acknowledgement")
+    confirmed = request(route + "?ref=" + revision)
+    if confirmed.get("sha") != blob:
+        raise ValueError("incorrect acknowledgement")
+    if base64.b64decode(confirmed["content"]) != content or base64.b64decode(request(route)["content"]) != content:
         raise ValueError("readback mismatch")
 
 
@@ -98,12 +107,45 @@ def run(config, signal=ping, write=publish):
         raise
 
 
+def render(host):
+    if host not in HOSTS:
+        raise ValueError("unknown host")
+    args = ["/usr/bin/python3", "-I", "/opt/install.doctor/scripts/host_snapshot.py",
+            f"/etc/host-snapshot/{host}.json", "--expected-host", host]
+    if host == "macos":
+        job = {"Label": "space.megabyte.macos.snapshot", "ProgramArguments": args,
+               "StartInterval": 3600, "EnvironmentVariables": {
+                   "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"}}
+        return {"space.megabyte.macos.snapshot.plist": plistlib.dumps(job).decode()}
+    command = " ".join(args)
+    if host in {"opnsense", "haos"}:
+        return {"runner.cron": "17 * * * * " + command + "\n"}
+    return {
+        "snapshot.service": "[Service]\nType=oneshot\nTimeoutStartSec=5min\nExecStart=" + command + "\n",
+        "snapshot.timer": "[Timer]\nOnCalendar=hourly\nPersistent=true\nRandomizedDelaySec=90\n"
+                          "[Install]\nWantedBy=timers.target\n",
+    }
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("config", nargs="?")
+    parser.add_argument("--render", choices=sorted(HOSTS))
+    parser.add_argument("--expected-host", choices=sorted(HOSTS))
+    args = parser.parse_args()
+    if args.render:
+        print(json.dumps(render(args.render), indent=2))
+        sys.exit(0)
+    if not args.config or not args.expected_host:
+        parser.error("config and --expected-host required")
     try:
-        with os.fdopen(os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW), "r") as stream:
+        with os.fdopen(os.open(args.config, os.O_RDONLY | os.O_NOFOLLOW), "r") as stream:
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
                 raise ValueError("config permissions")
-            run(json.load(stream))
+            config = json.load(stream)
+            if config["host"] != args.expected_host:
+                raise ValueError("unexpected enrollment")
+            run(config)
     except Exception:
         sys.exit("Host snapshot failed. Verify private configuration and GitHub access.")

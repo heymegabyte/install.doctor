@@ -1,3 +1,5 @@
 - [x] Reject unapproved bytes, symlinks and incorrect hosts before publishing.
 - [x] Check private destination, no-change runs, remote readback and failure signals with offline tests.
 - [x] Document scheduler integration, trust boundaries, restore checks and deployment status.
+- [x] Render repeatable hourly launchd, systemd user and appliance runner schedules without activating them.
+- [x] Validate remote commit and blob acknowledgement and exact revision readback.

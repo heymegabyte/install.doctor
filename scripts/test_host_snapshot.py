@@ -34,6 +34,8 @@ class SnapshotTests(unittest.TestCase):
                 self.assertEqual(payload["sha"], "initial")
                 calls.append(payload)
                 current.update(payload)
+                current["sha"] = "b" * 40
+                return {"commit": {"sha": "f" * 40}, "content": {"sha": current["sha"]}}
             return current
         for _ in range(2):
             backup.publish("owner/repo", {"approved": "true"}, request)
@@ -43,8 +45,10 @@ class SnapshotTests(unittest.TestCase):
         def request(route, payload=None):
             if route == "repos/owner/repo":
                 return {"private": True, "full_name": "owner/repo"}
-            return {"sha": "initial", "type": "file", "content": ""}
-        with self.assertRaises(ValueError):
+            if payload:
+                return {"commit": {"sha": "f" * 40}, "content": {"sha": "b" * 40}}
+            return {"sha": "b" * 40, "type": "file", "content": ""}
+        with self.assertRaisesRegex(ValueError, "readback mismatch"):
             backup.publish("owner/repo", {"approved": "true"}, request)
 
     def test_wrong_machine(self):
@@ -68,3 +72,32 @@ class SnapshotTests(unittest.TestCase):
                 backup.run(config, lambda url, event: events.append(event),
                            lambda repo, files: events.append(repo))
                 self.assertEqual(events, ["/start", f"heymegabyte/{host}.megabyte.space", ""])
+
+    def test_renderers(self):
+        import plistlib
+        for host in backup.HOSTS:
+            artifacts = backup.render(host)
+            self.assertEqual(artifacts, backup.render(host))
+            self.assertNotIn("/ping/", str(artifacts))
+            if host == "macos":
+                job = plistlib.loads(next(iter(artifacts.values())).encode())
+                self.assertEqual(job["StartInterval"], 3600)
+                self.assertIn("--expected-host", job["ProgramArguments"])
+            elif host in {"opnsense", "haos"}:
+                self.assertIn("17 * * * * ", artifacts["runner.cron"])
+                self.assertIn("--expected-host " + host, artifacts["runner.cron"])
+            else:
+                self.assertIn("OnCalendar=hourly", artifacts["snapshot.timer"])
+                self.assertIn("--expected-host " + host, artifacts["snapshot.service"])
+        with self.assertRaises(ValueError):
+            backup.render("unregistered")
+
+    def test_bad_ack(self):
+        def request(route, payload=None):
+            if route == "repos/owner/repo":
+                return {"private": True, "full_name": "owner/repo"}
+            if payload:
+                return {"commit": {"sha": "f" * 40}, "content": {"sha": "a" * 40}}
+            return {"sha": "initial", "type": "file", "content": ""}
+        with self.assertRaisesRegex(ValueError, "acknowledgement"):
+            backup.publish("owner/repo", {"approved": "true"}, request)
