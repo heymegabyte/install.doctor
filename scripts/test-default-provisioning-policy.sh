@@ -16,7 +16,7 @@ EXPECTED=(
   amazon-q anythingllm arc block-goose chrome-remote-desktop-host clamav
   etcd fail2ban firefox google-assistant kvm langgraph-studio languagetool
   microsoft-edge microsoft-remote-desktop msty netdata nginx parallels
-  privoxy redis samba sftpgo tor tor-browser trae virtualbox
+  privoxy redis samba sftpgo stably-orca tor tor-browser trae virtualbox
   visual-studio vmware poetry
 )
 
@@ -32,6 +32,24 @@ else
     fi
   done
 
+  if yq -e '.softwarePackages."stably-orca" | ((.cask == "stablyai/orca/orca") and (._app == "Orca.app") and (._bin == "stably-orca"))' "$SOFTWARE" >/dev/null; then
+    pass "Stably Orca uses the reviewed cask and leaves the native orca command available"
+  else
+    fail "Stably Orca cask or launcher drift"
+  fi
+  if node -e '
+    const rows = require(process.argv[1]).filter(row => row.name === "stably-orca");
+    const assert = require("node:assert/strict");
+    assert.equal(rows.length, 1);
+    assert.deepEqual(rows[0].platforms, ["macos"]);
+    assert.deepEqual(rows[0].pkgs, { cask: "stablyai/orca/orca" });
+    assert.equal(rows[0].preload, false);
+    assert.equal(rows[0].deliveryMode, "lazy");
+  ' "$ROOT/packages/control-plane/src/catalog.json"; then
+    pass "Stably Orca is a lazy macOS-only cask"
+  else
+    fail "Stably Orca generated catalog drift"
+  fi
   actual_count="$(yq '[.softwarePackages[] | select(._default == false)] | length' "$SOFTWARE")"
   if [ "$actual_count" -eq "${#EXPECTED[@]}" ]; then
     pass "opt-in catalog set contains exactly ${#EXPECTED[@]} entries"
